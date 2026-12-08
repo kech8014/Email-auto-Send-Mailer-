@@ -290,6 +290,9 @@ function cleanError(err) {
   if (/EAUTH|\b535\b|\b534\b|Username and Password not accepted|AUTHENTICATIONFAILED/i.test(raw)) {
     return 'Credentials rejected by the server. If the provider enforces 2FA, generate an app-specific password.';
   }
+  if (/exceeded its .*sending limit|sending limit|quota/i.test(raw)) {
+    return 'Logged in, but the provider is blocking sending: ' + raw.replace(/\s+/g, ' ').slice(0, 260);
+  }
   if (/ENOTFOUND|EAI_AGAIN/i.test(raw)) return 'Server hostname could not be resolved. Check the host name.';
   if (/ECONNREFUSED/i.test(raw)) return 'Connection refused. Check the port and TLS mode.';
   if (/ETIMEDOUT|timed out|ESOCKETTIMEDOUT/i.test(raw)) return 'Connection timed out. The host or port is likely wrong, or outbound access is blocked.';
