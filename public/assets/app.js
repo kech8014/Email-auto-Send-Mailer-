@@ -652,8 +652,12 @@
         el('p', { class: 'hint', text: state.connection.provider ? state.connection.provider.label : state.connection.smtp.host }),
         el('hr', { class: 'divider' }),
         infoRow('Domain', state.connection.domain),
-        infoRow('SMTP', state.connection.smtp.host + ':' + state.connection.smtp.port + (state.connection.smtp.secure ? ' · TLS' : ' · STARTTLS')),
-        infoRow('IMAP', state.connection.imap ? state.connection.imap.host + ':' + state.connection.imap.port : 'Not configured'),
+        state.connection.kind === 'microsoft-graph'
+          ? infoRow('Sends via', 'Microsoft 365 · signed in with Microsoft')
+          : infoRow('SMTP', state.connection.smtp.host + ':' + state.connection.smtp.port + (state.connection.smtp.secure ? ' · TLS' : ' · STARTTLS')),
+        state.connection.kind === 'microsoft-graph'
+          ? infoRow('Sent copies', 'Filed by Microsoft in Sent Items')
+          : infoRow('IMAP', state.connection.imap ? state.connection.imap.host + ':' + state.connection.imap.port : 'Not configured'),
         infoRow('Daily limit', state.connection.dailyLimit ? fmtNum(state.connection.dailyLimit) + ' messages' : 'Not published by provider'),
         infoRow('Last verified', fmtDateTime(state.connection.verifiedAt)),
         infoRow('Sending gap', pacingLabel()),
@@ -1051,7 +1055,7 @@
         el('hr', { class: 'divider' }),
         senderNameField(conn),
         el('hr', { class: 'divider' }),
-        el('div', { class: 'grid grid--2' }, [
+        conn.kind === 'microsoft-graph' ? microsoftPanel(conn, health) : el('div', { class: 'grid grid--2' }, [
           el('div', {}, [
             el('span', { class: 'label', text: 'Outgoing · SMTP' }),
             el('p', { class: 'mono', style: { marginTop: '8px' }, text: conn.smtp.host }),
@@ -1106,6 +1110,30 @@
         el('div', { style: { fontSize: '12.5px' }, text: label }),
         el('div', { class: 'hint', text: value })
       ])
+    ]);
+  }
+
+  // Microsoft 365 through Microsoft Graph: the owner signs in on Microsoft's own
+  // page, so no password is typed here and two-step verification just works.
+  function microsoftStartUrl(accountId, email, name) {
+    const q = new URLSearchParams({ account: accountId || 'main' });
+    if (email) q.set('email', email);
+    if (name) q.set('name', name);
+    return '/api/oauth/microsoft/start?' + q.toString();
+  }
+
+  function microsoftPanel(conn, health) {
+    const broken = health && health.state === 'invalid_credentials';
+    return el('div', {}, [
+      el('span', { class: 'label', text: 'Outgoing · Microsoft 365' }),
+      el('p', { class: 'mono', style: { marginTop: '8px' }, text: 'Microsoft Graph · ' + conn.email }),
+      el('p', { class: 'hint', text: 'Signed in with Microsoft. No password is stored. The sign-in stays active while this mailbox keeps sending; after 90 days without use, sign in again.' }),
+      el('p', { class: 'hint', text: 'Microsoft files a copy of every message in Sent Items, and replies arrive in this mailbox as usual.' }),
+      el('button', {
+        class: broken ? 'btn btn--primary btn--sm' : 'btn btn--sm', type: 'button', style: { marginTop: '12px' },
+        text: broken ? 'Sign in with Microsoft again' : 'Re-sign in with Microsoft',
+        onclick: () => { location.href = microsoftStartUrl(conn.id, conn.email, conn.fromName); }
+      })
     ]);
   }
 
@@ -1293,8 +1321,24 @@
       });
     };
 
+    // Shown only when the server has a Microsoft app registration configured.
+    const microsoftBox = el('div', { hidden: true }, [
+      el('span', { class: 'label', text: 'Microsoft 365 / Outlook for business' }),
+      el('p', { class: 'hint', style: { margin: '6px 0 12px' }, text: 'Recommended for Microsoft 365 mailboxes. Sign in on Microsoft\'s page instead of typing a password here: it works with two-step verification and is not affected by Microsoft retiring SMTP passwords. Fill in the address and display name below first if you like.' }),
+      el('button', {
+        class: 'btn btn--primary', type: 'button', text: 'Sign in with Microsoft',
+        onclick: () => { location.href = microsoftStartUrl(accountId, emailInput.value.trim(), nameInput.value.trim()); }
+      }),
+      el('hr', { class: 'divider', style: { margin: '20px 0' } }),
+      el('span', { class: 'label', text: 'Or connect any mailbox with a password' })
+    ]);
+    api('connection', { action: 'providers' })
+      .then((data) => { if (data && data.microsoft) microsoftBox.hidden = false; })
+      .catch(() => {});
+
     return el('div', { class: 'card card--pad-lg', style: { maxWidth: '760px' } }, [
-      el('div', { class: 'grid grid--2' }, [
+      microsoftBox,
+      el('div', { class: 'grid grid--2', style: { marginTop: '14px' } }, [
         el('div', { class: 'field' }, [el('label', { class: 'label', text: 'Mailbox address' }), emailInput]),
         el('div', { class: 'field' }, [el('label', { class: 'label', text: 'Password' }), passInput])
       ]),
@@ -3094,6 +3138,16 @@
     }
 
     startHeartbeat();
+
+    // Back from "Sign in with Microsoft": say how it went and show the mailbox.
+    const back = new URLSearchParams(location.search);
+    if (back.get('microsoft')) {
+      const detail = back.get('detail') || '';
+      history.replaceState(null, '', location.pathname + '#connection');
+      if (back.get('microsoft') === 'connected') toast('Microsoft 365 connected' + (detail ? ': ' + detail : ''), 'ok', 7000);
+      else toast(detail || 'Microsoft sign-in did not complete', 'err', 15000);
+      return go('connection');
+    }
 
     // A campaign runs on the server, not in this tab. Whoever opens the console
     // next - after a reload, on a phone, on a colleague's machine - should land

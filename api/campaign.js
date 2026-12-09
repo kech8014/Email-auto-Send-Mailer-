@@ -116,7 +116,7 @@ async function controlAction(body, session) {
       meta.completedAt = null;
       meta.nextSendAt = Date.now();
       engine.pushEvent(meta, 'campaign', 'Campaign started', meta.stats.total + ' recipients queued');
-      engine.pushEvent(meta, 'connection', 'Connected to SMTP', conn.smtp.host + ':' + conn.smtp.port);
+      engine.pushEvent(meta, 'connection', conn.kind === 'microsoft-graph' ? 'Sending through Microsoft 365' : 'Connected to SMTP', conn.kind === 'microsoft-graph' ? conn.email : conn.smtp.host + ':' + conn.smtp.port);
       await engine.setMeta(meta);
       const kicked = await worker.chain(meta.id);
       return { status: 200, payload: { campaign: publicMeta(meta), worker: kicked } };

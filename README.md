@@ -52,6 +52,7 @@ api/                    Serverless request handlers (Node, CommonJS)
   campaign.js           create / list / get / recipients / preflight / preview /
                         control / analytics / delete / suppress
   upload.js             attachment upload + delete
+  oauth.js              Sign in with Microsoft (start / callback / finish)
   settings.js           settings and suppression list
   stream.js             Server-Sent Events feed for the monitor
   tick.js               worker entry point (self-chain, cron sweep, heartbeat)
@@ -60,6 +61,7 @@ api/                    Serverless request handlers (Node, CommonJS)
   _store.js             persistence: redis → blob → memory, plus a send mutex
   _crypto.js            AES-256-GCM sealing, HMAC session and worker tokens
   _providers.js         provider catalogue and auto-detection
+  _graph.js             Microsoft Graph: tokens, raw-MIME sending, error mapping
   _engine.js            campaign state machine, pacing, caps, classification
   _worker.js            one tick = one send, then chains to the next tick
   _view.js              public projections (strips every secret)
@@ -69,6 +71,7 @@ scripts/
   dev-server.js         local server that routes /api/* to the handlers
   smtp-sink.js          fake SMTP server with programmable failures
   e2e.js                end-to-end suite against the sink (43 checks)
+  microsoft.js          Microsoft 365 sign-in and sending against a fake Microsoft
 ```
 
 **Why a self-chaining worker.** A campaign can run for hours; a serverless
@@ -152,6 +155,40 @@ boundary (sealed passwords, tampered sessions, campaign-scoped worker tokens).
 
 > Rotating `SECRET_KEY` invalidates every stored credential and every session.
 > Re-enter the mailbox password afterwards.
+
+### Microsoft 365: sign in with Microsoft (recommended)
+
+Microsoft is retiring password (basic) authentication for SMTP in Exchange
+Online: it is off by default from the end of December 2026. A Microsoft 365
+mailbox can instead be connected with **Sign in with Microsoft**, which sends
+through Microsoft Graph and never stores a password.
+
+1. At entra.microsoft.com, **App registrations → New registration**, single
+   tenant, Redirect URI (Web): `https://<your-domain>/api/oauth/microsoft/callback`.
+2. **API permissions → Microsoft Graph → Delegated permissions**: `Mail.Send`,
+   `offline_access`, `User.Read`. Grant admin consent if the button is offered.
+3. **Certificates & secrets → New client secret**; copy its *Value*.
+4. In Vercel set `MS_CLIENT_ID`, `MS_TENANT_ID` and `MS_CLIENT_SECRET`, then
+   redeploy.
+5. In the console, **Connection → Sign in with Microsoft**, as the mailbox owner.
+
+How it behaves:
+
+- Messages are compiled exactly as for SMTP and sent as raw MIME, so headers
+  (including `List-Unsubscribe`) and attachments are identical. Microsoft files
+  the copy in Sent Items; no IMAP is needed.
+- The sign-in is refreshed as the mailbox sends and lapses after 90 days without
+  use; the console then shows **Sign in with Microsoft again**. A revoked
+  sign-in or a mailbox Microsoft has restricted pauses the campaign (`blocked`)
+  rather than failing recipients.
+- Graph accepts up to 4 MB per message once encoded (about 3 MB of
+  attachments). Larger messages fail with that reason.
+- Throttling (`429`) backs off like any provider limit. Exchange Online allows
+  10,000 recipients a day, but cold outreach should stay far below that.
+- The client secret expires (at most 24 months). Create a new one and update
+  `MS_CLIENT_SECRET` before it does.
+
+`node scripts/microsoft.js` runs the whole flow against a fake Microsoft.
 
 ### Gmail / Google Workspace and Microsoft 365
 

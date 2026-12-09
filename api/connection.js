@@ -6,6 +6,7 @@ const secrets = require('./_crypto');
 const engine = require('./_engine');
 const users = require('./_users');
 const providers = require('./_providers');
+const graph = require('./_graph');
 
 /**
  * Mailbox connection lifecycle: discover, test, save, inspect, disconnect.
@@ -138,20 +139,23 @@ async function listView(ws) {
  * address cannot be connected twice - two entries for one mailbox would share its
  * sending limit and defeat the point of having two.
  */
-async function saveAction(body, ws) {
+/**
+ * Where a mailbox would be saved, or why it cannot be. Shared by the password
+ * form and the Microsoft sign-in, so both refuse the same things.
+ */
+async function slotFor(email, ws, requested) {
   const existing = await engine.listConnections(ws);
-  let accountId = body.accountId || engine.MAIN_ACCOUNT;
-  const email = engine.normalizeEmail(body.email);
+  let accountId = requested || engine.MAIN_ACCOUNT;
 
   if (accountId === 'new') {
     if (existing.length >= engine.MAX_MAILBOXES) {
-      return { status: 400, payload: { error: 'You can connect up to ' + engine.MAX_MAILBOXES + ' mailboxes. Disconnect one to add another.' } };
+      return { error: 'You can connect up to ' + engine.MAX_MAILBOXES + ' mailboxes. Disconnect one to add another.' };
     }
     accountId = engine.newAccountId();
   }
   const clash = existing.find((m) => m.id !== accountId && m.conn.email === email);
   if (clash) {
-    return { status: 400, payload: { error: email + ' is already connected. Each mailbox can only be connected once, so campaigns on it never share a sending limit.' } };
+    return { error: email + ' is already connected. Each mailbox can only be connected once, so campaigns on it never share a sending limit.' };
   }
 
   // Nor can two different people connect the same mailbox: they would share one
@@ -159,8 +163,16 @@ async function saveAction(body, ws) {
   // which is exactly how a mailbox gets suspended.
   const holder = await mailboxHeldByAnother(email, ws);
   if (holder) {
-    return { status: 400, payload: { error: email + ' is already connected by ' + holder + '. A mailbox can only be used by one person at a time - ask them to disconnect it first, or use a different mailbox.' } };
+    return { error: email + ' is already connected by ' + holder + '. A mailbox can only be used by one person at a time - ask them to disconnect it first, or use a different mailbox.' };
   }
+  return { accountId };
+}
+
+async function saveAction(body, ws) {
+  const email = engine.normalizeEmail(body.email);
+  const slot = await slotFor(email, ws, body.accountId);
+  if (slot.error) return { status: 400, payload: { error: slot.error } };
+  const accountId = slot.accountId;
 
   const test = await testAction(body);
   if (test.status !== 200) return test;
@@ -210,6 +222,23 @@ async function recheckAction(ws, accountId) {
   const conn = await engine.getConnection(ws, id);
   if (!conn) return { status: 404, payload: { error: 'No mailbox connected' } };
 
+  if (graph.isGraph(conn)) {
+    const result = await graph.verify(conn);
+    let state = 'connected';
+    if (!result.ok) state = result.kind === 'auth' ? 'invalid_credentials' : 'unavailable';
+    conn.health = {
+      state,
+      checkedAt: Date.now(),
+      message: result.ok ? result.message : result.message + (result.kind === 'auth' ? ' Sign in with Microsoft again.' : '')
+    };
+    if (result.ok) {
+      conn.verifiedAt = Date.now();
+      if (result.rotated) conn.graph = Object.assign({}, conn.graph, { refresh: result.rotated, refreshedAt: Date.now() });
+    }
+    await engine.setConnection(conn, ws, id);
+    return { status: 200, payload: { connection: view(id, conn) } };
+  }
+
   const credentials = engine.smtpCredentials(conn);
   if (!credentials.pass) {
     conn.health = { state: 'invalid_credentials', checkedAt: Date.now(), message: 'Stored credentials could not be decrypted. Reconnect the mailbox.' };
@@ -230,7 +259,7 @@ async function recheckAction(ws, accountId) {
   return { status: 200, payload: { connection: view(id, conn) } };
 }
 
-module.exports = http.protect(async (req, res, session) => {
+const handler = http.protect(async (req, res, session) => {
   const body = await http.readJson(req, 64 * 1024);
   const action = body.action;
   // Everyone works with their own mailbox only.
@@ -270,7 +299,7 @@ module.exports = http.protect(async (req, res, session) => {
       break;
     }
     case 'providers':
-      result = { status: 200, payload: { presets: providers.PRESETS.map((p) => ({ id: p.id, label: p.label, smtp: p.smtp, imap: p.imap, note: p.note || null })) } };
+      result = { status: 200, payload: { presets: providers.PRESETS.map((p) => ({ id: p.id, label: p.label, smtp: p.smtp, imap: p.imap, note: p.note || null })), microsoft: graph.configured() } };
       break;
     default:
       result = { status: 400, payload: { error: 'Unknown action' } };
@@ -278,3 +307,9 @@ module.exports = http.protect(async (req, res, session) => {
 
   return http.json(res, result.status, result.payload);
 });
+
+module.exports = handler;
+// Shared with the Microsoft sign-in (oauth.js).
+module.exports.slotFor = slotFor;
+module.exports.view = view;
+module.exports.listView = listView;

@@ -6,6 +6,7 @@ const engine = require('./_engine');
 const providers = require('./_providers');
 const sent = require('./_sent');
 const secrets = require('./_crypto');
+const graph = require('./_graph');
 
 /**
  * The background worker.
@@ -233,8 +234,11 @@ async function runTick(campaignId) {
 
   await engine.touchWorker(campaignId);
 
-  const credentials = engine.smtpCredentials(conn);
-  if (!credentials.pass) {
+  // A Microsoft 365 mailbox signed in with Microsoft sends through Graph and
+  // has no password at all; every other mailbox sends over SMTP.
+  const viaGraph = graph.isGraph(conn);
+  const credentials = viaGraph ? null : engine.smtpCredentials(conn);
+  if (!viaGraph && !credentials.pass) {
     meta.status = 'blocked';
     engine.pushEvent(meta, 'error', 'Stored credentials could not be decrypted. Reconnect the mailbox.');
     await engine.setMeta(meta);
@@ -242,15 +246,28 @@ async function runTick(campaignId) {
     return { ok: false, error: 'Credential decryption failed' };
   }
 
-  // One pooled transport per invocation, reused for every send in this tick.
-  const transport = providers.transportFor(credentials, {
-    pool: true,
-    maxConnections: 1,
-    maxMessages: 50
-  });
+  // One transport per invocation, reused for every send in this tick. For Graph,
+  // keep the rotated Microsoft sign-in so the mailbox stays connected.
+  const transport = viaGraph
+    ? graph.createTransport(conn, async (patch) => {
+      const ws = engine.wsOf(meta);
+      const fresh = await engine.getConnection(ws, resolved.id);
+      if (fresh && graph.isGraph(fresh) && fresh.email === conn.email) {
+        fresh.graph = Object.assign({}, fresh.graph, patch);
+        await engine.setConnection(fresh, ws, resolved.id);
+      }
+    })
+    : providers.transportFor(credentials, {
+      pool: true,
+      maxConnections: 1,
+      maxMessages: 50
+    });
 
   // Same mailbox login as SMTP; opened lazily on the first successful send.
-  const sentSaver = sent.createSentSaver(conn, credentials, (msg) => console.warn('[worker] ' + msg));
+  // Graph files its own copy in Sent Items, so it needs no saver.
+  const sentSaver = viaGraph
+    ? { enabled: false, save: async () => null, close: async () => {} }
+    : sent.createSentSaver(conn, credentials, (msg) => console.warn('[worker] ' + msg));
 
   const startedAt = Date.now();
   const deadline = startedAt + engine.TICK_BUDGET_MS;

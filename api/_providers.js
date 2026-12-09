@@ -305,6 +305,8 @@ function cleanError(err) {
  * give up. We never try to evade a provider limit - we surface it and wait.
  */
 function classifyFailure(err) {
+  // Microsoft Graph failures arrive already classified (see _graph.js).
+  if (err && err.name === 'GraphError' && err.kind) return { kind: err.kind, reason: err.message };
   const raw = String((err && err.response) || (err && err.message) || err || '');
   const code = (err && err.responseCode) || 0;
 

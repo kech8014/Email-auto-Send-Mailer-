@@ -120,4 +120,31 @@ function redact(value) {
   return s.length <= 4 ? '••••' : `${'•'.repeat(8)}${s.slice(-2)}`;
 }
 
-module.exports = { seal, open, issueSession, verifySession, codeMatches, codeDigest, digestsMatch, generateCode, redact, SESSION_TTL_MS };
+/**
+ * A short-lived signed token for one purpose (e.g. the OAuth `state` that
+ * round-trips through Microsoft's sign-in page). The purpose is part of the
+ * signature, so a token minted for one use can never be replayed as another,
+ * and none of them can pass for a session.
+ */
+function signToken(purpose, claims, ttlMs) {
+  const body = Object.assign({}, claims, { p: purpose, exp: Date.now() + (ttlMs || 10 * 60 * 1000), n: crypto.randomUUID() });
+  const payload = Buffer.from(JSON.stringify(body)).toString('base64url');
+  const sig = crypto.createHmac('sha256', keyMaterial()).update(purpose + ':' + payload).digest('base64url');
+  return payload + '.' + sig;
+}
+
+function verifyToken(purpose, token) {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', keyMaterial()).update(purpose + ':' + payload).digest('base64url');
+  if (!digestsMatch(sig, expected)) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (claims.p !== purpose || !claims.exp || claims.exp < Date.now()) return null;
+    return claims;
+  } catch (_) {
+    return null;
+  }
+}
+
+module.exports = { seal, open, issueSession, verifySession, codeMatches, codeDigest, digestsMatch, generateCode, redact, signToken, verifyToken, SESSION_TTL_MS };

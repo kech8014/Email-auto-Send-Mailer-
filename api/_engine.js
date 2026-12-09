@@ -261,6 +261,7 @@ function wsOf(meta) {
 function publicConnection(conn) {
   if (!conn) return null;
   return {
+    kind: conn.kind || 'smtp',
     email: conn.email,
     fromName: conn.fromName || null,
     domain: conn.domain,
