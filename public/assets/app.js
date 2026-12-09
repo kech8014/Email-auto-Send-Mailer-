@@ -1117,6 +1117,8 @@
     const passInput = el('input', { class: 'input', type: 'password', placeholder: 'Password or app password', autocomplete: 'current-password' });
     const nameInput = el('input', { class: 'input', type: 'text', placeholder: 'Firm Outreach' });
 
+    const smtpUser = el('input', { class: 'input', placeholder: 'Same as the mailbox address', autocomplete: 'off' });
+    let noImap = false;   // true when a send-only service (no inbox) is chosen
     const smtpHost = el('input', { class: 'input', placeholder: 'smtp.yourfirm.com' });
     const smtpPort = el('input', { class: 'input num', type: 'number', placeholder: '465' });
     const smtpSecure = el('select', { class: 'select' }, [
@@ -1131,11 +1133,32 @@
 
     const manualPanel = el('div', { hidden: true, style: { marginTop: '18px' } }, [
       el('hr', { class: 'divider' }),
+      el('div', { style: { marginBottom: '16px' } }, [
+        el('button', {
+          class: 'btn btn--sm', type: 'button', text: 'Send through Resend',
+          onclick: () => {
+            smtpHost.value = 'smtp.resend.com';
+            smtpPort.value = '465';
+            smtpSecure.value = 'true';
+            smtpUser.value = 'resend';
+            imapHost.value = '';
+            imapPort.value = '';
+            noImap = true;
+            toast('Resend settings filled in. Enter your Resend API key as the password.', 'info', 6000);
+          }
+        }),
+        el('p', { class: 'hint', style: { marginTop: '8px' }, text: 'For a domain verified in Resend. Use your Resend API key as the password. Resend has no inbox, so incoming mail is skipped.' })
+      ]),
       el('p', { class: 'label', style: { marginBottom: '12px' }, text: 'Outgoing · SMTP' }),
       el('div', { class: 'grid grid--3' }, [
         el('div', { class: 'field' }, [el('label', { class: 'label', text: 'Host' }), smtpHost]),
         el('div', { class: 'field' }, [el('label', { class: 'label', text: 'Port' }), smtpPort]),
         el('div', { class: 'field' }, [el('label', { class: 'label', text: 'Encryption' }), smtpSecure])
+      ]),
+      el('div', { class: 'field', style: { marginTop: '14px' } }, [
+        el('label', { class: 'label', text: 'SMTP username (optional)' }),
+        smtpUser,
+        el('p', { class: 'hint', text: 'Only if the server uses a different login from the mailbox address.' })
       ]),
       el('p', { class: 'label', style: { margin: '18px 0 12px' }, text: 'Incoming · IMAP (optional)' }),
       el('div', { class: 'grid grid--3' }, [
@@ -1198,6 +1221,8 @@
       if (manual && imapHost.value.trim()) {
         body.imap = { host: imapHost.value.trim(), port: Number(imapPort.value) || 993, secure: true };
       }
+      if (manual && smtpUser.value.trim()) body.user = smtpUser.value.trim();
+      if (manual && noImap && !imapHost.value.trim()) body.skipImap = true;
       return body;
     }
 
