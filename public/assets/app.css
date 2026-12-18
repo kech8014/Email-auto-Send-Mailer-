@@ -604,6 +604,29 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .callout { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
 .callout--warn { border-color: rgba(230, 201, 141, 0.24); background: var(--warn-dim); }
 .callout--err { border-color: rgba(239, 148, 148, 0.26); background: var(--err-dim); }
+
+/* ---- Replies ---- */
+.nav-item .badge--count { background: var(--warn-dim); color: var(--warn); }
+.reply-split { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.reply-list { display: flex; flex-direction: column; gap: 6px; }
+.reply-item { text-align: left; width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text-2); cursor: pointer; transition: border-color 150ms, background 150ms; font: inherit; }
+.reply-item:hover { border-color: var(--line-strong); }
+.reply-item.is-active { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); color: var(--text); }
+.reply-item .who { font-size: 13.5px; color: var(--text); }
+.reply-item .snip { font-size: 12.5px; color: var(--muted); margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.reply-detail { position: sticky; top: 76px; }
+.reply-quote { white-space: pre-wrap; margin: 0; font-family: inherit; font-size: 13.5px; line-height: 1.6; color: var(--text-2); }
+.reply-quote--faint { color: var(--muted); font-size: 12.5px; border-left: 2px solid var(--line); padding-left: 12px; }
+.cat { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); color: var(--text-2); background: var(--surface-3); white-space: nowrap; }
+.cat--good { color: var(--ok); background: var(--ok-dim); border-color: rgba(134, 227, 189, 0.24); }
+.cat--warn { color: var(--warn); background: var(--warn-dim); border-color: rgba(230, 201, 141, 0.24); }
+.cat--bad { color: var(--err); background: var(--err-dim); border-color: rgba(239, 148, 148, 0.26); }
+.reply-tabs { max-width: 100%; overflow-x: auto; }
+.reply-tabs .tab { white-space: nowrap; }
+@media (max-width: 900px) {
+  .reply-split { grid-template-columns: minmax(0, 1fr); }
+  .reply-detail { position: static; }
+}
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
 .rule { display: flex; gap: 11px; align-items: flex-start; }
 .rule .n {

@@ -24,7 +24,12 @@ const secrets = require('./_crypto');
  * MS_LOGIN_BASE / MS_GRAPH_BASE exist only so tests can point at a fake server.
  */
 
-const SCOPES = 'offline_access User.Read Mail.Send';
+// New sign-ins also ask to read mail, so replies to campaigns can be shown in
+// the console. Sign-ins made before that only granted sending; refreshing one of
+// those with Mail.Read would be refused, so each refresh asks for exactly what
+// that sign-in was granted.
+const SEND_SCOPES = 'offline_access User.Read Mail.Send';
+const SCOPES = 'offline_access User.Read Mail.Send Mail.Read';
 const KIND = 'microsoft-graph';
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024; // Graph rejects larger request bodies
 
@@ -80,12 +85,12 @@ function authorizeUrl({ state, redirectUri, loginHint, tenant }) {
   return loginBase() + '/' + encodeURIComponent(tenant) + '/oauth2/v2.0/authorize?' + q.toString();
 }
 
-async function tokenRequest(tenant, params) {
+async function tokenRequest(tenant, params, scope) {
   const c = config();
   const body = new URLSearchParams(Object.assign({
     client_id: c.clientId,
     client_secret: c.clientSecret,
-    scope: SCOPES
+    scope: scope || SCOPES
   }, params));
   let res;
   try {
@@ -110,6 +115,8 @@ async function tokenRequest(tenant, params) {
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token || null,
+    // What Microsoft actually granted. Missing on some fake servers; assume the request.
+    scope: String(data.scope || scope || SCOPES),
     expiresAt: Date.now() + Math.max(60, Number(data.expires_in) || 3600) * 1000
   };
 }
@@ -118,12 +125,22 @@ function redeemCode({ code, redirectUri, tenant }) {
   return tokenRequest(tenant, { grant_type: 'authorization_code', code, redirect_uri: redirectUri });
 }
 
+/** Did this sign-in grant reading mail? Sign-ins from before replies existed did not. */
+function canRead(conn) {
+  return Boolean(conn && conn.graph && conn.graph.canRead);
+}
+
+/** Read access from the scopes Microsoft reported for a sign-in. */
+function grantsRead(scope) {
+  return /(^|[\s/])Mail\.Read(Write)?(\s|$)/i.test(String(scope || ''));
+}
+
 function refresh(conn) {
   const refreshToken = secrets.open(conn.graph && conn.graph.refresh);
   if (!refreshToken) {
     return Promise.reject(new GraphError('The stored Microsoft sign-in could not be read. Sign in with Microsoft again.', { kind: 'auth' }));
   }
-  return tokenRequest(conn.graph.tenant || tenantFor(conn.email), { grant_type: 'refresh_token', refresh_token: refreshToken });
+  return tokenRequest(conn.graph.tenant || tenantFor(conn.email), { grant_type: 'refresh_token', refresh_token: refreshToken }, canRead(conn) ? SCOPES : SEND_SCOPES);
 }
 
 async function graphFetch(accessToken, path, init) {
@@ -195,9 +212,8 @@ async function sendMime(accessToken, raw) {
  * from its last use, so storing the rotated token keeps the mailbox connected for
  * as long as it keeps sending.
  */
-function createTransport(conn, onRefresh) {
+function tokenKeeper(conn, onRefresh) {
   let token = null;
-
   async function accessToken() {
     if (token && token.expiresAt - Date.now() > 120000) return token.accessToken;
     token = await refresh(conn);
@@ -206,6 +222,12 @@ function createTransport(conn, onRefresh) {
     }
     return token.accessToken;
   }
+  accessToken.reset = () => { token = null; };
+  return accessToken;
+}
+
+function createTransport(conn, onRefresh) {
+  const accessToken = tokenKeeper(conn, onRefresh);
 
   return {
     kind: KIND,
@@ -217,7 +239,7 @@ function createTransport(conn, onRefresh) {
       } catch (err) {
         // An access token can be revoked before it expires; try once with a fresh one.
         if (err.status === 401) {
-          token = null;
+          accessToken.reset();
           access = await accessToken();
           await sendMime(access, bytes);
         } else {
@@ -234,6 +256,49 @@ function createTransport(conn, onRefresh) {
       };
     },
     close() {}
+  };
+}
+
+/**
+ * Inbox messages received since a moment, oldest first, for finding replies.
+ * Only the new part of each message (uniqueBody) is fetched as plain text, plus
+ * the headers a threaded reply needs. Nothing is marked read.
+ */
+function createReader(conn, onRefresh) {
+  const accessToken = tokenKeeper(conn, onRefresh);
+  return {
+    async listSince(sinceMs, limit) {
+      const since = new Date(sinceMs).toISOString();
+      const select = 'id,from,subject,receivedDateTime,internetMessageId,conversationId,uniqueBody,body,internetMessageHeaders';
+      let path = '/me/mailFolders/inbox/messages?$filter=' + encodeURIComponent('receivedDateTime ge ' + since) +
+        '&$orderby=' + encodeURIComponent('receivedDateTime asc') + '&$top=50&$select=' + select;
+      const out = [];
+      while (path && out.length < (limit || 500)) {
+        const res = await graphFetch(await accessToken(), path, { headers: { Prefer: 'outlook.body-content-type="text"' } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw failureFrom(res, data);
+        for (const m of data.value || []) {
+          const headers = {};
+          for (const h of m.internetMessageHeaders || []) headers[String(h.name).toLowerCase()] = h.value;
+          out.push({
+            id: m.id,
+            from: String((m.from && m.from.emailAddress && m.from.emailAddress.address) || '').toLowerCase(),
+            fromName: (m.from && m.from.emailAddress && m.from.emailAddress.name) || null,
+            subject: m.subject || '',
+            receivedAt: Date.parse(m.receivedDateTime) || Date.now(),
+            messageId: m.internetMessageId || null,
+            references: headers.references || null,
+            inReplyTo: headers['in-reply-to'] || null,
+            autoSubmitted: headers['auto-submitted'] || null,
+            text: String((m.uniqueBody && m.uniqueBody.content) || ''),
+            fullText: String((m.body && m.body.content) || '')
+          });
+        }
+        const next = data['@odata.nextLink'];
+        path = next ? next.slice(graphBase().length) : null;
+      }
+      return out;
+    }
   };
 }
 
@@ -262,6 +327,7 @@ function placeholderSmtp(email) {
 module.exports = {
   KIND,
   SCOPES,
+  SEND_SCOPES,
   PROVIDER,
   GraphError,
   config,
@@ -274,6 +340,9 @@ module.exports = {
   me,
   sendMime,
   createTransport,
+  createReader,
+  canRead,
+  grantsRead,
   verify,
   placeholderSmtp
 };

@@ -893,6 +893,7 @@ module.exports = {
   findUnlistedCampaigns,
   restoreCampaigns,
   accountOf,
+  pickAccount,
   resolveAccount,
   accountProblem,
   newAccountId,

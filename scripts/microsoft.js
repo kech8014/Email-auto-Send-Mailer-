@@ -121,7 +121,7 @@ async function main() {
   const start = await call(oauth, { method: 'GET', url: '/api/oauth/microsoft/start?account=main&email=leo%40apexrev.test&name=Leo%20at%20Apex', cookie: cookieFor(sessionToken) });
   const loc = new URL(start.headers.location || 'http://none/');
   check('start redirects to Microsoft', start.status === 302 && loc.pathname === '/tenant-abc/oauth2/v2.0/authorize', start.headers.location);
-  check('asks only for Mail.Send, User.Read and offline_access', loc.searchParams.get('scope') === 'offline_access User.Read Mail.Send', loc.searchParams.get('scope'));
+  check('asks only for Mail.Send, Mail.Read, User.Read and offline_access', loc.searchParams.get('scope') === 'offline_access User.Read Mail.Send Mail.Read', loc.searchParams.get('scope'));
   check('sends the registered redirect URI', loc.searchParams.get('redirect_uri') === 'https://kech.test/api/oauth/microsoft/callback');
   check('pre-fills the mailbox address', loc.searchParams.get('login_hint') === 'leo@apexrev.test');
   const state = loc.searchParams.get('state');

@@ -2882,6 +2882,440 @@
   }
 
   // ==========================================================================
+  //  VIEW - REPLIES
+  // ==========================================================================
+
+  // Claude drafts an answer to each reply; a person reads it, edits it and sends it.
+  // Nothing here sends on its own.
+
+  const REPLY_CATEGORIES = {
+    interested: ['Interested', 'good'],
+    question: ['Has a question', 'good'],
+    not_now: ['Not now', 'warn'],
+    retired: ['Retired', 'warn'],
+    not_interested: ['Not interested', 'bad'],
+    unsubscribe: ['Wants no more email', 'bad'],
+    out_of_office: ['Out of office', ''],
+    wrong_person: ['Wrong person', ''],
+    other: ['Other', '']
+  };
+
+  function categoryTag(category) {
+    if (!category) return null;
+    const [text, tone] = REPLY_CATEGORIES[category] || [category, ''];
+    return el('span', { class: 'cat' + (tone ? ' cat--' + tone : ''), text });
+  }
+
+  function setRepliesBadge(n) {
+    const badge = $('#nav-replies');
+    if (!badge) return;
+    state.repliesOpen = n || 0;
+    badge.textContent = String(n || 0);
+    badge.hidden = !n;
+  }
+
+  /** Quietly fetch the count for the nav badge. */
+  function refreshRepliesBadge() {
+    api('replies', { action: 'list' }).then((d) => setRepliesBadge(d.counts.toAnswer)).catch(() => {});
+  }
+
+  const isOpenReply = (r) => r.status !== 'sent' && r.status !== 'dismissed';
+
+  async function viewReplies(root) {
+    root.appendChild(el('div', { class: 'hero' }, [
+      el('p', { class: 'eyebrow', text: 'Inbox' }),
+      el('h1', { class: 'h-lg', style: { margin: '10px 0' }, text: 'Replies' }),
+      el('p', { class: 'lede', text: 'People who answered your campaigns. Claude reads each reply and drafts an answer. Nothing is sent until you check it and press Send.' })
+    ]));
+
+    const banners = el('div');
+    const tabsBox = el('div', { style: { minWidth: '0', maxWidth: '100%' } });
+    const status = el('span', { class: 'hint' });
+    const checkBtn = el('button', { class: 'btn btn--primary btn--sm', text: 'Check for replies', onclick: () => checkNow() });
+    const listBox = el('div', { class: 'reply-list' });
+    const detail = el('div', { class: 'reply-detail' });
+
+    root.appendChild(banners);
+    root.appendChild(el('div', { class: 'between', style: { flexWrap: 'wrap', gap: '12px', margin: '4px 0 14px' } }, [
+      tabsBox,
+      el('div', { class: 'row', style: { gap: '10px' } }, [status, checkBtn])
+    ]));
+    root.appendChild(el('div', { class: 'reply-split' }, [listBox, detail]));
+    listBox.appendChild(el('div', { class: 'skeleton', style: { height: '220px' } }));
+
+    const view = { data: null, filter: state.replyFilter || 'open', selected: state.replySelected || null, busy: false };
+    const alive = () => root.isConnected;
+
+    function paintBanners() {
+      banners.innerHTML = '';
+      const d = view.data;
+      if (!d) return;
+      const waiting = d.replies.filter((r) => isOpenReply(r) && !r.category).length;
+      if (!d.ai.configured && d.claudeCode && d.claudeCode.connected) {
+        if (waiting) banners.appendChild(el('div', { class: 'callout', style: { marginBottom: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: waiting + (waiting === 1 ? ' reply is' : ' replies are') + ' waiting for a draft. In Claude Code, type ' + CLAUDE_CODE_PROMPT + ', then press “Check for replies” here to see the drafts.' }),
+          el('div', { class: 'row', style: { marginTop: '10px' } }, [
+            el('button', { class: 'btn btn--sm', text: 'Copy ' + CLAUDE_CODE_PROMPT, onclick: () => copyText(CLAUDE_CODE_PROMPT, 'Copied') })
+          ])
+        ]));
+      } else if (!d.ai.configured) {
+        banners.appendChild(el('div', { class: 'callout callout--warn', style: { marginBottom: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: 'Connect your Claude Code to have Claude draft the answers, at no extra cost. Until then, replies are collected here and you write the answers yourself.' }),
+          el('div', { class: 'row', style: { marginTop: '10px' } }, [
+            el('button', { class: 'btn btn--sm', text: 'Connect Claude Code in Settings', onclick: () => go('settings') })
+          ])
+        ]));
+      }
+      for (const m of d.mailboxes) {
+        if (!m.problem) continue;
+        banners.appendChild(el('div', { class: 'callout ' + (m.canRead ? 'callout--warn' : 'callout--err'), style: { marginBottom: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: (m.canRead ? 'Could not check ' : 'Replies cannot be read from ') + m.email }),
+          el('div', { class: 'hint', style: { marginTop: '4px' }, text: m.problem }),
+          m.canRead ? null : el('div', { class: 'row', style: { marginTop: '10px' } }, [
+            el('button', { class: 'btn btn--sm', text: 'Open Connection', onclick: () => go('connection') })
+          ])
+        ]));
+      }
+      if (!d.mailboxes.length) {
+        banners.appendChild(el('div', { class: 'callout', style: { marginBottom: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: 'Connect a mailbox first. Replies are read from the mailboxes your campaigns sent from.' })
+        ]));
+      }
+    }
+
+    function paintTabs() {
+      tabsBox.innerHTML = '';
+      const c = (view.data && view.data.counts) || { toAnswer: 0, sent: 0, dismissed: 0, all: 0 };
+      const tabs = [['open', 'To answer', c.toAnswer], ['sent', 'Answered', c.sent], ['dismissed', 'Dismissed', c.dismissed], ['all', 'All', c.all]];
+      tabsBox.appendChild(el('div', { class: 'tabs reply-tabs' }, tabs.map(([key, label, n]) => el('button', {
+        class: 'tab' + (view.filter === key ? ' is-active' : ''),
+        text: label + (n ? ' ' + fmtNum(n) : ''),
+        onclick: () => { view.filter = state.replyFilter = key; paintTabs(); paintList(); }
+      }))));
+    }
+
+    function visible() {
+      const all = (view.data && view.data.replies) || [];
+      if (view.filter === 'open') return all.filter(isOpenReply);
+      if (view.filter === 'all') return all;
+      return all.filter((r) => r.status === view.filter);
+    }
+
+    function paintList() {
+      listBox.innerHTML = '';
+      const list = visible();
+      if (!list.length) {
+        const none = view.filter === 'open'
+          ? ['Nothing to answer', 'New replies to your campaigns show up here. Press "Check for replies" to look now.']
+          : ['Nothing here', 'No replies in this list.'];
+        listBox.appendChild(el('div', { class: 'card' }, [emptyState(none[0], none[1])]));
+        return;
+      }
+      for (const r of list) {
+        listBox.appendChild(el('button', {
+          class: 'reply-item' + (r.id === view.selected ? ' is-active' : ''),
+          onclick: () => select(r.id)
+        }, [
+          el('div', { class: 'between', style: { gap: '8px' } }, [
+            el('span', { class: 'who truncate', text: r.fromName || r.from }),
+            el('span', { class: 'hint', style: { flex: 'none' }, text: fmtDate(r.receivedAt) })
+          ]),
+          el('div', { class: 'row row--wrap', style: { gap: '6px', marginTop: '6px' } }, [
+            categoryTag(r.category),
+            r.status === 'sent' ? el('span', { class: 'cat cat--good', text: 'Answered' }) : null,
+            r.status === 'dismissed' ? el('span', { class: 'cat', text: 'Dismissed' }) : null,
+            r.status === 'drafted' && r.hasDraft ? el('span', { class: 'cat', text: 'Draft ready' }) : null,
+            r.automatic ? el('span', { class: 'cat', text: 'Automatic' }) : null,
+            el('span', { class: 'hint truncate', text: r.campaignName || '' })
+          ]),
+          el('div', { class: 'snip', text: r.summary || r.snippet || '(empty)' })
+        ]));
+      }
+    }
+
+    function paintAll() {
+      paintBanners();
+      paintTabs();
+      paintList();
+      setRepliesBadge(view.data ? view.data.counts.toAnswer : 0);
+      if (!view.selected) {
+        const first = visible()[0];
+        if (first && window.innerWidth > 900) return select(first.id);
+        detail.innerHTML = '';
+        if (window.innerWidth > 900) detail.appendChild(el('div', { class: 'card card--pad-lg' }, [el('p', { class: 'hint', text: 'Choose a reply to read it and its draft answer.' })]));
+      }
+    }
+
+    /** Swap one reply in the list after an action on it. */
+    function updateBrief(b) {
+      if (!view.data || !b) return;
+      const i = view.data.replies.findIndex((r) => r.id === b.id);
+      const before = i >= 0 ? view.data.replies[i] : null;
+      if (i >= 0) view.data.replies[i] = b;
+      const c = view.data.counts;
+      const bucket = (r) => r.status === 'sent' ? 'sent' : r.status === 'dismissed' ? 'dismissed' : 'toAnswer';
+      if (before && bucket(before) !== bucket(b)) { c[bucket(before)] -= 1; c[bucket(b)] += 1; }
+      paintTabs();
+      paintList();
+      setRepliesBadge(c.toAnswer);
+    }
+
+    let seq = 0;
+    async function select(id) {
+      view.selected = state.replySelected = id;
+      $$('.reply-item', listBox).forEach((n, i) => n.classList.toggle('is-active', visible()[i] && visible()[i].id === id));
+      const mine = ++seq;
+      detail.innerHTML = '';
+      detail.appendChild(el('div', { class: 'skeleton', style: { height: '320px' } }));
+      let data;
+      try { data = await api('replies', { action: 'get', id }); }
+      catch (err) {
+        if (mine !== seq) return;
+        detail.innerHTML = '';
+        detail.appendChild(el('p', { class: 'hint hint--err', text: err.message }));
+        return;
+      }
+      if (mine !== seq || !alive()) return;
+      paintDetail(data.reply, data.original);
+      if (window.innerWidth <= 900) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function paintDetail(reply, original) {
+      detail.innerHTML = '';
+      const ai = reply.ai;
+      const open = isOpenReply(reply);
+
+      // ---- who and what ----
+      const head = el('div', { class: 'card card--pad-lg' }, [
+        el('div', { class: 'between', style: { gap: '10px', alignItems: 'flex-start' } }, [
+          el('div', { style: { minWidth: 0 } }, [
+            el('div', { class: 'h-md', style: { wordBreak: 'break-word' }, text: reply.fromName ? reply.fromName + ' <' + reply.from + '>' : reply.from }),
+            el('p', { class: 'hint', style: { marginTop: '4px' }, text: fmtET(reply.receivedAt) + '  ·  to ' + reply.mailbox + '  ·  campaign ' + (reply.campaignName || '?') })
+          ]),
+          categoryTag(ai && ai.category)
+        ]),
+        ai && ai.summary ? el('p', { class: 'hint', style: { marginTop: '10px', color: 'var(--text-2)' }, text: (ai.model === 'claude-code' ? 'Claude Code: ' : 'Claude: ') + ai.summary }) : null,
+        el('div', { style: { fontSize: '13px', marginTop: '14px', color: 'var(--text-2)' }, text: reply.subject || '(no subject)' }),
+        el('pre', { class: 'reply-quote', style: { marginTop: '10px' }, text: reply.text || '(empty)' })
+      ]);
+      if (reply.quoted) {
+        const quoted = el('pre', { class: 'reply-quote reply-quote--faint', style: { marginTop: '10px' }, hidden: true, text: reply.quoted });
+        const toggle = el('button', { class: 'btn btn--sm', style: { marginTop: '12px' }, text: 'Show earlier messages', onclick: () => {
+          quoted.hidden = !quoted.hidden;
+          toggle.textContent = quoted.hidden ? 'Show earlier messages' : 'Hide earlier messages';
+        } });
+        head.appendChild(toggle);
+        head.appendChild(quoted);
+      }
+      detail.appendChild(head);
+
+      // ---- what they were answering ----
+      const sentBox = el('details', { class: 'card card--pad-lg', style: { marginTop: '10px' } }, [
+        el('summary', { class: 'label', style: { cursor: 'pointer' }, text: 'What you sent them' }),
+        el('div', { style: { fontSize: '13px', marginTop: '12px', color: 'var(--text-2)' }, text: (original && original.subject) || '' }),
+        el('pre', { class: 'reply-quote reply-quote--faint', style: { marginTop: '8px' }, text: (original && original.text) || '' })
+      ]);
+      detail.appendChild(sentBox);
+
+      // ---- already answered ----
+      if (reply.status === 'sent') {
+        detail.appendChild(el('div', { class: 'card card--pad-lg', style: { marginTop: '10px' } }, [
+          el('span', { class: 'label', text: 'Your answer' }),
+          el('p', { class: 'hint', style: { marginTop: '6px' }, text: 'Sent ' + fmtET(reply.sentAt) + (reply.sent && reply.sent.edited ? '  ·  you edited Claude’s draft' : '') }),
+          el('div', { style: { fontSize: '13px', marginTop: '12px', color: 'var(--text-2)' }, text: (reply.sent && reply.sent.subject) || '' }),
+          el('pre', { class: 'reply-quote', style: { marginTop: '8px' }, text: (reply.sent && reply.sent.body) || '' })
+        ]));
+        return;
+      }
+
+      // ---- the answer ----
+      const card = el('div', { class: 'card card--pad-lg', style: { marginTop: '10px' } });
+      detail.appendChild(card);
+      card.appendChild(el('div', { class: 'between', style: { gap: '10px' } }, [
+        el('span', { class: 'label', text: 'Your answer' }),
+        reply.status === 'dismissed' ? el('span', { class: 'cat', text: 'Dismissed' }) : null
+      ]));
+
+      if (reply.aiError) {
+        card.appendChild(el('div', { class: 'callout callout--err', style: { marginTop: '12px' } }, [el('div', { class: 'hint', style: { color: 'var(--err)' }, text: reply.aiError })]));
+      }
+      if (ai && !ai.shouldReply) {
+        card.appendChild(el('div', { class: 'callout', style: { marginTop: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: 'Claude suggests not answering this one.' }),
+          ai.reason ? el('div', { class: 'hint', style: { marginTop: '4px' }, text: ai.reason }) : null
+        ]));
+      }
+      if (ai && ai.suggestSuppress && !reply.suppressed) {
+        card.appendChild(el('div', { class: 'callout callout--warn', style: { marginTop: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: 'They asked not to be emailed again. Add them to the do-not-contact list so no future campaign reaches them.' })
+        ]));
+      }
+      if (reply.suppressed) {
+        card.appendChild(el('p', { class: 'hint', style: { marginTop: '12px' }, text: reply.from + ' is on the do-not-contact list.' }));
+      }
+
+      const draft = reply.draft || {};
+      const subject = el('input', { class: 'input', value: draft.subject || ('Re: ' + String(reply.subject || '').replace(/^re:\s*/i, '')) });
+      const bodyArea = el('textarea', { class: 'textarea', rows: '12', placeholder: ai ? 'Write your answer here, or ask Claude for a draft below.' : (view.data && view.data.ai.configured ? 'No draft yet. Press "Draft with Claude" below, or write your own.' : 'Write your answer here.') }, [draft.body || '']);
+      let savedBody = bodyArea.value;
+      let savedSubject = subject.value;
+      const saveDraft = async () => {
+        if (bodyArea.value === savedBody && subject.value === savedSubject) return;
+        savedBody = bodyArea.value; savedSubject = subject.value;
+        try { await api('replies', { action: 'save-draft', id: reply.id, subject: subject.value, body: bodyArea.value }); } catch (_) {}
+      };
+      subject.addEventListener('blur', saveDraft);
+      bodyArea.addEventListener('blur', saveDraft);
+
+      // When Claude advises against answering, keep the editor out of the way until asked for.
+      const quiet = Boolean(ai && !ai.shouldReply && !String(draft.body || '').trim());
+      const editor = el('div', { hidden: quiet });
+      card.appendChild(editor);
+      if (quiet) {
+        const reveal = el('button', { class: 'btn btn--sm', style: { marginTop: '12px' }, text: 'Write an answer anyway', onclick: () => {
+          editor.hidden = false;
+          reveal.remove();
+          if (send) send.hidden = false;
+          bodyArea.focus();
+        } });
+        card.appendChild(reveal);
+      }
+      editor.appendChild(el('div', { class: 'field', style: { marginTop: '14px' } }, [el('label', { class: 'label', text: 'Subject' }), subject]));
+      editor.appendChild(el('div', { class: 'field', style: { marginTop: '12px' } }, [
+        el('label', { class: 'label', text: 'Message' }),
+        bodyArea,
+        el('p', { class: 'hint', text: 'Sent as plain text from ' + reply.mailbox + ' to ' + reply.from + ', in the same thread as their reply.' })
+      ]));
+
+      // ---- ask Claude ----
+      const instruction = el('input', { class: 'input', placeholder: 'Optional: tell Claude what to change, e.g. "shorter", "offer Tuesday at 10"' });
+      const redo = el('button', { class: 'btn btn--sm', text: ai ? 'Redo draft' : 'Draft with Claude', onclick: async () => {
+        await saveDraft();
+        redo.disabled = true;
+        redo.textContent = 'Claude is writing…';
+        try {
+          const res = await api('replies', { action: 'draft', id: reply.id, instruction: instruction.value.trim() || undefined });
+          updateBrief(res.brief);
+          if (alive() && view.selected === reply.id) paintDetail(res.reply, original);
+        } catch (err) {
+          toast(err.message, 'err');
+          redo.disabled = false;
+          redo.textContent = ai ? 'Redo draft' : 'Draft with Claude';
+        }
+      } });
+      const configured = view.data && view.data.ai.configured;
+      editor.appendChild(el('div', { class: 'row', style: { gap: '8px', marginTop: '10px' } }, configured
+        ? [instruction, redo]
+        : [el('p', { class: 'hint', text: view.data && view.data.claudeCode && view.data.claudeCode.connected
+          ? (ai ? 'To change the draft, edit it here, or ask Claude Code: “redo the Kech draft for ' + reply.from + ', …”.' : 'To get a draft, type ' + CLAUDE_CODE_PROMPT + ' in Claude Code, then press “Check for replies”.')
+          : 'Connect Claude Code in Settings to have Claude draft answers.' })]));
+      instruction.style.flex = '1';
+      instruction.addEventListener('keydown', (e) => { if (e.key === 'Enter') redo.click(); });
+
+      // ---- decide ----
+      const send = el('button', { class: 'btn btn--primary', text: 'Send answer', hidden: quiet, onclick: async () => {
+        const text = bodyArea.value.trim();
+        if (!text) { toast('Write an answer first.', 'err'); bodyArea.focus(); return; }
+        const ok = await confirmDialog('Send this answer?', 'It goes now from ' + reply.mailbox + ' to ' + (reply.fromName ? reply.fromName + ' <' + reply.from + '>' : reply.from) + '. It cannot be taken back.', 'Send');
+        if (!ok) return;
+        send.disabled = true;
+        send.textContent = 'Sending…';
+        try {
+          const res = await api('replies', { action: 'send', id: reply.id, subject: subject.value, body: text });
+          toast('Answer sent to ' + reply.from, 'ok');
+          if (res.warning) toast(res.warning, 'err');
+          updateBrief(res.brief);
+          if (alive() && view.selected === reply.id) paintDetail(res.reply, original);
+        } catch (err) {
+          toast(err.message, 'err');
+          send.disabled = false;
+          send.textContent = 'Send answer';
+        }
+      } });
+
+      const act = (action, label, done) => el('button', { class: 'btn', text: label, onclick: async (e) => {
+        e.target.disabled = true;
+        await saveDraft();
+        try {
+          const res = await api('replies', { action, id: reply.id });
+          toast(done, 'ok');
+          updateBrief(res.brief);
+          if (alive() && view.selected === reply.id) paintDetail(res.reply, original);
+        } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+      } });
+
+      card.appendChild(el('hr', { class: 'divider' }));
+      card.appendChild(el('div', { class: 'row row--wrap', style: { gap: '8px' } }, [
+        reply.status === 'dismissed' ? act('restore', 'Move back to To answer', 'Moved back') : send,
+        open ? act('dismiss', 'Dismiss', 'Dismissed — no answer will be sent') : null,
+        reply.suppressed ? null : el('button', { class: 'btn ' + (ai && ai.suggestSuppress ? 'btn--primary' : 'btn--danger'), text: 'Add to do-not-contact', onclick: async (e) => {
+          const ok = await confirmDialog('Stop emailing ' + reply.from + '?', 'They are added to the do-not-contact list and skipped by every future campaign. This reply is dismissed.', 'Add to list');
+          if (!ok) return;
+          e.target.disabled = true;
+          try {
+            const res = await api('replies', { action: 'suppress', id: reply.id });
+            toast(reply.from + ' will not be emailed again', 'ok');
+            updateBrief(res.brief);
+            if (alive() && view.selected === reply.id) paintDetail(res.reply, original);
+          } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+        } })
+      ]));
+    }
+
+    /** Look in the mailboxes, then have Claude draft the new ones, one at a time. */
+    async function checkNow() {
+      if (view.busy) return;
+      view.busy = true;
+      checkBtn.disabled = true;
+      checkBtn.textContent = 'Checking mailboxes…';
+      status.textContent = '';
+      try {
+        const res = await api('replies', { action: 'sync' });
+        state.repliesCheckedAt = Date.now();
+        view.data = res;
+        if (!alive()) return;
+        paintAll();
+        if (res.sync && res.sync.busy) status.textContent = 'Already being checked; try again in a moment.';
+        else status.textContent = res.sync && res.sync.added ? fmtNum(res.sync.added) + ' new ' + (res.sync.added === 1 ? 'reply' : 'replies') : 'No new replies';
+
+        const pending = res.ai.configured ? res.replies.filter((r) => r.status === 'new' && !r.automatic) : [];
+        for (let i = 0; i < pending.length; i++) {
+          if (!alive()) return;
+          checkBtn.textContent = 'Drafting ' + (i + 1) + ' of ' + pending.length + '…';
+          try {
+            const d = await api('replies', { action: 'draft', id: pending[i].id });
+            updateBrief(d.brief);
+            if (view.selected === pending[i].id) paintDetail(d.reply, (await api('replies', { action: 'get', id: d.reply.id })).original);
+          } catch (err) {
+            toast(err.message, 'err');
+            if (err.payload && err.payload.kind === 'config') break;
+          }
+        }
+        if (pending.length) status.textContent = 'Drafted ' + pending.length + ' ' + (pending.length === 1 ? 'answer' : 'answers') + ' — check them before sending';
+      } catch (err) {
+        toast(err.message, 'err');
+      } finally {
+        view.busy = false;
+        if (alive()) { checkBtn.disabled = false; checkBtn.textContent = 'Check for replies'; }
+      }
+    }
+
+    try {
+      view.data = await api('replies', { action: 'list' });
+    } catch (err) {
+      listBox.innerHTML = '';
+      listBox.appendChild(el('p', { class: 'hint hint--err', text: err.message }));
+      return;
+    }
+    if (!alive()) return;
+    if (view.selected && !view.data.replies.some((r) => r.id === view.selected)) view.selected = null;
+    paintAll();
+    if (view.selected) select(view.selected);
+    // Look for new replies when the page opens, unless that was done a moment ago.
+    if (view.data.mailboxes.length && (!state.repliesCheckedAt || Date.now() - state.repliesCheckedAt > 5 * 60000)) checkNow();
+  }
+
+  // ==========================================================================
   //  VIEW - SETTINGS
   // ==========================================================================
 
@@ -2962,6 +3396,8 @@
       ])
     ]));
 
+    wrap.appendChild(aiCard(s, data.claudeCode));
+
     // Only the owner sees this. Everyone else works in their own workspace.
     if (state.user && state.user.admin) wrap.appendChild(peopleCard());
 
@@ -2973,11 +3409,135 @@
             const saved = await api('settings', Object.assign({ action: 'save' }, s));
             state.settings = saved.settings;
             toast('Settings saved', 'ok');
+            // A new key is never shown again: redraw so the card shows it as saved.
+            if (s.ai && s.ai.key) { e.target.disabled = false; return render(); }
           } catch (err) { toast(err.message, 'err'); }
           e.target.disabled = false;
         }
       })
     ]));
+  }
+
+  /** Settings card: the Anthropic key and what Claude should know when it drafts answers. */
+  /** The prompt to give Claude Code. Kept in one place for the copy buttons. */
+  const CLAUDE_CODE_PROMPT = '/mcp__kech__draft_replies';
+
+  async function copyText(value, label) {
+    try { await navigator.clipboard.writeText(value); toast((label || 'Copied') + ' — paste it where it goes', 'ok'); }
+    catch (_) { toast('Could not copy. Select the text and copy it by hand.', 'err'); }
+  }
+
+  /** Show the connect command once, with what to do next. */
+  function showClaudeCodeCommand(res) {
+    const box = el('textarea', { class: 'textarea textarea--code', rows: '4', readonly: true, style: { minHeight: '0' } }, [res.command]);
+    const close = modal('Connect Claude Code', el('div', {}, [
+      el('p', { class: 'lede', text: 'Copy this command and run it once in the Terminal of the computer where you use Claude Code. It is shown only now; if you lose it, create a new one.' }),
+      el('div', { class: 'field', style: { marginTop: '14px' } }, [box]),
+      el('div', { class: 'rules', style: { marginTop: '16px' } }, [
+        el('div', { class: 'rule' }, [el('span', { class: 'n', text: '1' }), el('div', {}, [
+          el('div', { style: { fontSize: '13px' }, text: 'Run the command in Terminal' }),
+          el('div', { class: 'hint', text: 'It adds “kech” to your Claude Code, for every folder.' })
+        ])]),
+        el('div', { class: 'rule' }, [el('span', { class: 'n', text: '2' }), el('div', {}, [
+          el('div', { style: { fontSize: '13px' }, text: 'Open Claude Code and type ' + CLAUDE_CODE_PROMPT }),
+          el('div', { class: 'hint', text: 'Or just ask: “draft answers to my Kech replies”. Claude checks your mailboxes and saves a draft for each reply. It cannot send anything.' })
+        ])]),
+        el('div', { class: 'rule' }, [el('span', { class: 'n', text: '3' }), el('div', {}, [
+          el('div', { style: { fontSize: '13px' }, text: 'Review and send on the Replies page' }),
+          el('div', { class: 'hint', text: 'Every answer waits for you to read it and press Send.' })
+        ])])
+      ])
+    ]), [
+      el('button', { class: 'btn', text: 'Close', onclick: () => { close(); render(); } }),
+      el('button', { class: 'btn btn--primary', text: 'Copy command', onclick: () => { box.select(); copyText(res.command, 'Command copied'); } })
+    ]);
+    box.addEventListener('focus', () => box.select());
+  }
+
+  function claudeCodeBlock(link) {
+    const connected = link && link.connected;
+    const connect = async (e) => {
+      if (connected) {
+        const ok = await confirmDialog('Create a new command?', 'The command you ran before stops working. Run the new one on each computer where you use Claude Code with Kech.', 'Create new command');
+        if (!ok) return;
+      }
+      e.target.disabled = true;
+      try { showClaudeCodeCommand(await api('settings', { action: 'claude-code-connect' })); }
+      catch (err) { toast(err.message, 'err'); }
+      e.target.disabled = false;
+    };
+    return el('div', { class: 'callout', style: { marginTop: '16px' } }, [
+      el('div', { class: 'between', style: { gap: '12px', flexWrap: 'wrap' } }, [
+        el('div', { style: { minWidth: 0 } }, [
+          el('div', { style: { fontSize: '13.5px' }, text: 'Claude Code — included in your Claude plan' }),
+          el('div', { class: 'hint', style: { marginTop: '4px', maxWidth: '62ch' }, text: connected
+            ? 'Connected' + (link.lastUsedAt ? ', last used ' + fmtDateTime(link.lastUsedAt) : ', not used yet') + '. In Claude Code, type ' + CLAUDE_CODE_PROMPT + ' to draft answers.'
+            : 'No extra cost. Your own Claude Code writes the drafts when you ask it to, then you review and send them here.' })
+        ]),
+        el('div', { class: 'row', style: { gap: '8px', flex: 'none' } }, [
+          el('button', { class: 'btn btn--sm' + (connected ? '' : ' btn--primary'), text: connected ? 'New command' : 'Connect Claude Code', onclick: connect }),
+          connected ? el('button', { class: 'btn btn--sm', text: 'Disconnect', onclick: async (e) => {
+            const ok = await confirmDialog('Disconnect Claude Code?', 'Claude Code can no longer read your replies or save drafts until you connect it again.', 'Disconnect');
+            if (!ok) return;
+            e.target.disabled = true;
+            try { await api('settings', { action: 'claude-code-disconnect' }); toast('Claude Code disconnected', 'ok'); render(); }
+            catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+          } }) : null
+        ])
+      ])
+    ]);
+  }
+
+  function aiCard(s, claudeCode) {
+    s.ai = s.ai || {};
+    const a = s.ai;
+    const area = (label, key, rows, placeholder, hint) => el('div', { class: 'field', style: { marginTop: '14px' } }, [
+      el('label', { class: 'label', text: label }),
+      el('textarea', { class: 'textarea', rows: String(rows), placeholder, oninput: (e) => { a[key] = e.target.value; } }, [a[key] || '']),
+      hint ? el('p', { class: 'hint', text: hint }) : null
+    ]);
+
+    let keyLine;
+    if (a.keySource === 'environment') keyLine = 'Using the key set on the server (ANTHROPIC_API_KEY). A key saved here is ignored while that one is set.';
+    else if (a.keySaved) keyLine = 'A key is saved (' + (a.keyHint || 'hidden') + '). It is stored encrypted and never shown again. Paste a new one to replace it.';
+    else keyLine = 'Not needed with Claude Code. With a key, drafts are written automatically when replies arrive, billed by Anthropic per reply.';
+
+    const keyInput = el('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: a.keySaved ? 'Paste a new key to replace it' : 'sk-ant-…', oninput: (e) => { a.key = e.target.value.trim(); } });
+
+    return el('div', { class: 'card card--pad-lg', style: { marginTop: '14px' } }, [
+      el('span', { class: 'label', text: 'AI replies' }),
+      el('p', { class: 'hint', style: { marginTop: '6px', maxWidth: '70ch' }, text: 'Claude drafts answers to people who reply to your campaigns. You read and edit every answer before it is sent; nothing goes out on its own.' }),
+      claudeCodeBlock(claudeCode),
+      el('div', { class: 'field', style: { marginTop: '16px' } }, [
+        el('label', { class: 'label', text: 'Optional: Anthropic API key (paid per use)' }),
+        el('div', { class: 'row', style: { gap: '8px' } }, [
+          keyInput,
+          a.keySaved ? el('button', { class: 'btn btn--sm', text: 'Remove key', onclick: async (e) => {
+            const ok = await confirmDialog('Remove the saved key?', 'Claude stops drafting answers until a key is added again.', 'Remove');
+            if (!ok) return;
+            e.target.disabled = true;
+            try {
+              const saved = await api('settings', { action: 'save', ai: { clearKey: true } });
+              state.settings = saved.settings;
+              toast('Key removed', 'ok');
+              render();
+            } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+          } }) : null
+        ]),
+        el('p', { class: 'hint', text: keyLine })
+      ]),
+      area('About you and your offer', 'profile', 5, 'Who you are, what you offer, who it is for, prices or terms you are happy to share, your phone number or booking link…',
+        'Claude only uses facts written here or in the email you sent. It does not make up prices, dates or promises.'),
+      area('How to answer', 'instructions', 3, 'e.g. Keep it short and friendly. Always offer a quick call. Never mention pricing by email.'),
+      el('div', { class: 'grid grid--2', style: { marginTop: '2px' } }, [
+        el('div', { class: 'field', style: { marginTop: '14px' } }, [
+          el('label', { class: 'label', text: 'Sign-off' }),
+          el('input', { class: 'input', value: a.signoff != null ? a.signoff : 'Best,', placeholder: 'Best,', oninput: (e) => { a.signoff = e.target.value; } })
+        ]),
+        el('div')
+      ]),
+      area('Signature', 'signature', 4, 'Your name\nCompany\nPhone', 'Added under every answer, after the sign-off.')
+    ]);
   }
 
   // ---- People: let several people run campaigns at the same time -------------
@@ -3115,6 +3675,7 @@
     compose: { title: 'Compose', render: viewCompose },
     monitor: { title: 'Monitor', render: viewMonitor },
     campaigns: { title: 'Campaigns', render: viewCampaigns },
+    replies: { title: 'Replies', render: viewReplies },
     connection: { title: 'Connection', render: viewConnection },
     settings: { title: 'Settings', render: viewSettings }
   };
@@ -3211,6 +3772,7 @@
     }
 
     startHeartbeat();
+    refreshRepliesBadge();
 
     // Back from "Sign in with Microsoft": say how it went and show the mailbox.
     const back = new URLSearchParams(location.search);

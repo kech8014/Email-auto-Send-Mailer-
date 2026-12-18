@@ -3,6 +3,53 @@
 const http = require('./_http');
 const engine = require('./_engine');
 const users = require('./_users');
+const secrets = require('./_crypto');
+const ai = require('./_ai');
+const connector = require('./_connector');
+
+/** Settings as the browser sees them: the saved API key never leaves the server. */
+function publicSettings(settings) {
+  const saved = settings.ai || {};
+  return Object.assign({}, settings, {
+    ai: {
+      profile: saved.profile || '',
+      instructions: saved.instructions || '',
+      signoff: saved.signoff != null ? saved.signoff : 'Best,',
+      signature: saved.signature || '',
+      keySaved: Boolean(saved.key),
+      keySource: ai.keySource(settings),
+      keyHint: saved.keyHint || null
+    }
+  });
+}
+
+function claudeCodeStatus(link) {
+  return link ? { connected: true, createdAt: link.createdAt, lastUsedAt: link.lastUsedAt || null } : { connected: false };
+}
+
+function baseUrl(req) {
+  if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/+$/, '');
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const proto = req.headers['x-forwarded-proto'] || (process.env.VERCEL ? 'https' : 'http');
+  return proto + '://' + host;
+}
+
+/** Merge an AI settings change into what is saved. */
+function nextAi(current, input) {
+  const out = Object.assign({}, current || {});
+  const text = (v, max) => String(v == null ? '' : v).slice(0, max);
+  if (input.profile !== undefined) out.profile = text(input.profile, 4000);
+  if (input.instructions !== undefined) out.instructions = text(input.instructions, 2000);
+  if (input.signoff !== undefined) out.signoff = text(input.signoff, 100);
+  if (input.signature !== undefined) out.signature = text(input.signature, 1000);
+  if (input.clearKey) { delete out.key; delete out.keyHint; }
+  const key = String(input.key || '').trim();
+  if (key) {
+    out.key = secrets.seal(key);
+    out.keyHint = '…' + key.slice(-4);
+  }
+  return out;
+}
 
 /** Workspace defaults: pacing policy, retry policy, templates, retention. */
 
@@ -59,9 +106,25 @@ module.exports = http.protect(async (req, res, session) => {
 
   if (body.action === 'get') {
     return http.json(res, 200, {
-      settings: await engine.getSettings(ws),
-      suppression: (await engine.getSuppression(ws)).length
+      settings: publicSettings(await engine.getSettings(ws)),
+      suppression: (await engine.getSuppression(ws)).length,
+      claudeCode: claudeCodeStatus(await connector.status(ws))
     });
+  }
+
+  // ---- Claude Code connector: one token per person, shown once ---------------
+  if (body.action === 'claude-code-connect') {
+    const token = await connector.create(ws);
+    const url = baseUrl(req) + '/api/mcp';
+    return http.json(res, 200, {
+      claudeCode: claudeCodeStatus(await connector.status(ws)),
+      url,
+      command: 'claude mcp add --transport http --scope user kech ' + url + ' --header "Authorization: Bearer ' + token + '"'
+    });
+  }
+  if (body.action === 'claude-code-disconnect') {
+    await connector.revoke(ws);
+    return http.json(res, 200, { claudeCode: claudeCodeStatus(null) });
   }
 
   if (body.action === 'save') {
@@ -72,7 +135,8 @@ module.exports = http.protect(async (req, res, session) => {
       if (body[key] !== undefined) patch[key] = body[key];
     }
     if (body.retentionDays !== undefined) patch.retentionDays = clamp(Number(body.retentionDays), 1, 3650);
-    return http.json(res, 200, { settings: await engine.saveSettings(patch, ws) });
+    if (body.ai && typeof body.ai === 'object') patch.ai = nextAi((await engine.getSettings(ws)).ai, body.ai);
+    return http.json(res, 200, { settings: publicSettings(await engine.saveSettings(patch, ws)) });
   }
 
   if (body.action === 'suppression-list') {
