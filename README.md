@@ -30,6 +30,7 @@ There is no open tracking, no click tracking, no invented delivery metrics.
 | Sending | **Every message waits a fresh random gap, weighted toward the short end of a 5s–2m window** (`GAP_BUCKETS` in `api/_engine.js`), hourly (200) and daily (1500) caps, exponential backoff on transient errors, permanent-failure classification, pause / resume / stop, retry-failed |
 | Monitoring | SSE live feed with per-recipient state, progress, current rate, ETA, elapsed time, next-send countdown, timestamped activity log |
 | History | Every campaign with counts, duration, status and attachments; open one to inspect every recipient and event |
+| Replies | Reads replies to campaigns from each mailbox (IMAP, or Microsoft Graph), has Claude classify them and draft an answer, and sends an answer only after a person approves it — see [Replies and AI answers](#replies-and-ai-answers) |
 | Compliance | `List-Unsubscribe` header on every message, suppression list, plain-text alternative generated from the HTML |
 
 **It does not** attempt to evade provider limits, anti-spam controls, or CAPTCHAs.
@@ -121,6 +122,10 @@ boundary (sealed passwords, tampered sessions, campaign-scoped worker tokens).
 `node scripts/message.js` checks the monitor's **View message** screen: the
 subject and body it shows for each recipient match what the SMTP sink received.
 
+`node scripts/replies.js` checks the Replies flow against a local IMAP server, a
+fake Anthropic API and a fake Microsoft: which replies are kept, the draft,
+sending in the same thread, and that the API key never reaches the browser.
+
 ---
 
 ## Deploy to Vercel
@@ -142,6 +147,7 @@ subject and body it shows for each recipient match what the SMTP sink received.
    | `BLOB_READ_WRITE_TOKEN` | one store | persistence (alternative) |
    | `CRON_SECRET` | recommended | authorises the cron sweep |
    | `PUBLIC_BASE_URL` | if custom domain | origin the worker chains to |
+   | `ANTHROPIC_API_KEY` | for AI answers | Claude drafts answers on the Replies page; a key can also be saved in Settings instead |
 
 4. **Deploy.** `vercel.json` already sets the function durations (60s for the
    tick, stream, connection test and campaign endpoints) and registers the
@@ -169,7 +175,9 @@ through Microsoft Graph and never stores a password.
 1. At entra.microsoft.com, **App registrations → New registration**, single
    tenant, Redirect URI (Web): `https://<your-domain>/api/oauth/microsoft/callback`.
 2. **API permissions → Microsoft Graph → Delegated permissions**: `Mail.Send`,
-   `offline_access`, `User.Read`. Grant admin consent if the button is offered.
+   `Mail.Read`, `offline_access`, `User.Read`. (`Mail.Read` lets the Replies page
+   read answers to campaigns; a mailbox signed in before it was added keeps
+   sending, and shows **Sign in with Microsoft again** on the Replies page.) Grant admin consent if the button is offered.
 3. **Certificates & secrets → New client secret**; copy its *Value*.
 4. In Vercel set `MS_CLIENT_ID`, `MS_TENANT_ID` and `MS_CLIENT_SECRET`, then
    redeploy.
@@ -192,6 +200,35 @@ How it behaves:
   `MS_CLIENT_SECRET` before it does.
 
 `node scripts/microsoft.js` runs the whole flow against a fake Microsoft.
+
+### Replies and AI answers
+
+The **Replies** page lists people who answered a campaign, with a draft answer
+written by Claude for each. Nothing is sent on its own: you read the draft, edit
+it if you like, and press **Send answer**.
+
+- **Reading.** "Check for replies" (also run when the page opens) reads each
+  mailbox's inbox, read-only, through IMAP — the server is filled in from the
+  provider (GoDaddy: `imap.secureserver.net`) — or through Microsoft Graph.
+  Only messages from addresses a campaign actually sent to, received after that
+  send, are kept; everything else in the inbox is ignored and nothing is marked
+  read.
+- **Drafting.** Each new reply goes to Claude with the email that person
+  received, what they wrote, and what you put in **Settings → AI replies**
+  (about you and your offer, how to answer, sign-off, signature). Claude sorts
+  it (interested, question, not now, retired, not interested, unsubscribe, out
+  of office…), summarises it and writes an answer in the reply's language, or
+  advises not answering (out-of-office, unsubscribe). You can redo a draft with
+  an instruction ("shorter", "offer Tuesday at 10").
+- **Sending.** The answer goes from the mailbox the reply came to, threaded
+  under their message (`In-Reply-To` / `References`), and a copy is filed in
+  Sent. It is noted in the campaign's activity log.
+- **Do-not-contact.** One button adds the sender to the suppression list.
+- **The key.** `ANTHROPIC_API_KEY` in Vercel, or a key pasted in Settings
+  (stored encrypted, never returned to the browser). The environment variable
+  wins when both are set. Drafts use the Claude API and are billed to that key;
+  if Claude declines a request, the API retries it on another model
+  (server-side fallback) rather than failing.
 
 ### Gmail / Google Workspace and Microsoft 365
 
@@ -217,6 +254,7 @@ matching status.
 | `/api/campaign` → `control` | `start` `pause` `resume` `stop` `retry-failed` |
 | `/api/upload` | attachment upload (default action), `delete` |
 | `/api/settings` | `get` `save` `suppression-list` `suppression-add` |
+| `/api/replies` | `list` `sync` `get` `draft` `save-draft` `send` `dismiss` `restore` `suppress` |
 | `/api/stream?id=<campaignId>` | `GET`, `text/event-stream`; frames carry the full authoritative campaign state |
 | `/api/tick` | `GET`/`POST`; worker only — authorised by a campaign-scoped worker token, the cron header/`CRON_SECRET`, or a live session |
 | `/api/health` | `GET`; store driver, configuration checks, active campaigns, warnings |

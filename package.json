@@ -7,8 +7,13 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@vercel/blob": "^0.27.3",
     "imapflow": "^2.0.6",
+    "mailparser": "^3.15.5",
     "nodemailer": "^6.9.16"
+  },
+  "devDependencies": {
+    "hoodiecrow-imap": "^3.3.1"
   }
 }

@@ -21,6 +21,10 @@
       "maxDuration": 30,
       "memory": 1024
     },
+    "api/replies.js": {
+      "maxDuration": 60,
+      "memory": 1024
+    },
     "api/oauth.js": {
       "maxDuration": 30,
       "memory": 512

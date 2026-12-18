@@ -170,7 +170,9 @@ async function finish(req, res, query, session) {
       tenant,
       refresh: secrets.seal(tokens.refreshToken),
       refreshedAt: Date.now(),
-      connectedAt: Date.now()
+      connectedAt: Date.now(),
+      // Whether this sign-in lets the console read replies (Mail.Read).
+      canRead: graph.grantsRead(tokens.scope)
     },
     health: { state: 'connected', checkedAt: Date.now(), message: 'Signed in to Microsoft 365 as ' + who.email },
     verifiedAt: Date.now(),
