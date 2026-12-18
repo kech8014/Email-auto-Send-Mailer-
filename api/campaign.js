@@ -308,13 +308,49 @@ module.exports = http.protect(async (req, res, session) => {
       if (!ownsCampaign(meta, session)) { result = NOT_FOUND; break; }
       const offset = Math.max(0, Number(body.offset) || 0);
       const limit = Math.min(500, Math.max(1, Number(body.limit) || 100));
-      let rows = await engine.readRecipients(body.id, offset, limit);
+      // Each row carries its position so the screen can ask for that exact
+      // recipient's message even after filtering or searching.
+      let rows = (await engine.readRecipients(body.id, offset, limit)).map((r, i) => Object.assign({}, r, { index: offset + i }));
       if (body.filter && body.filter !== 'all') rows = rows.filter((r) => r.status === body.filter);
       if (body.search) {
         const q = String(body.search).toLowerCase();
         rows = rows.filter((r) => r.email.includes(q) || JSON.stringify(r.fields).toLowerCase().includes(q));
       }
       result = { status: 200, payload: { recipients: rows, offset, total: meta.stats.total } };
+      break;
+    }
+
+    case 'message': {
+      // The message one recipient received (or will receive): the campaign's
+      // subject and body cannot change after it is created, so rendering them
+      // against the stored row reproduces exactly what was mailed.
+      const meta = await engine.getMeta(body.id);
+      if (!ownsCampaign(meta, session)) { result = NOT_FOUND; break; }
+      const index = Number(body.index);
+      const row = Number.isInteger(index) && index >= 0 ? (await engine.readRecipients(body.id, index, 1))[0] : null;
+      if (!row) { result = { status: 404, payload: { error: 'Recipient not found' } }; break; }
+
+      let conn = null;
+      try { conn = (await engine.resolveAccount(meta)).conn; } catch (_) {}
+      const fromEmail = (conn && conn.email) || (meta.sender && meta.sender.email) || null;
+      const fromName = (conn && conn.fromName) || null;
+
+      result = {
+        status: 200,
+        payload: {
+          message: Object.assign(worker.renderContent(meta, row), {
+            index,
+            to: row.email,
+            from: fromEmail ? (fromName ? fromName + ' <' + fromEmail + '>' : fromEmail) : null,
+            isHtml: Boolean(meta.isHtml),
+            status: row.status,
+            sentAt: row.sentAt || null,
+            attempts: row.attempts || 0,
+            lastError: row.lastError || null,
+            attachments: (meta.attachments || []).map((a) => ({ name: a.name, size: a.size }))
+          })
+        }
+      };
       break;
     }
 

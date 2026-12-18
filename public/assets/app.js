@@ -2272,7 +2272,8 @@
         (running || c.status === 'paused') ? el('button', { class: 'btn btn--danger', text: 'Stop', onclick: async () => {
           if (await confirmDialog('Stop campaign', 'Sending stops immediately. ' + fmtNum(c.stats.sent) + ' messages have already gone out and cannot be recalled.', 'Stop now')) control('stop');
         } }) : null,
-        c.stats.failed ? el('button', { class: 'btn', text: 'Retry ' + c.stats.failed + ' failed', onclick: () => control('retry-failed') }) : null
+        c.stats.failed ? el('button', { class: 'btn', text: 'Retry ' + c.stats.failed + ' failed', onclick: () => control('retry-failed') }) : null,
+        c.stats.total ? el('button', { class: 'btn', text: 'View message', title: 'See the subject and body each recipient received', onclick: () => showSentMessage(c, 0) }) : null
       ])
     ]));
 
@@ -2417,7 +2418,8 @@
               el('th', { text: 'Personalised' }),
               el('th', { text: 'State' }),
               el('th', { class: 'num', text: 'Tries' }),
-              el('th', { text: 'Time' })
+              el('th', { text: 'Time' }),
+              el('th', { text: '' })
             ])]),
             el('tbody', {}, data.recipients.map((r) => {
               const fieldCount = Object.keys(r.fields || {}).filter((k) => String(r.fields[k] || '').trim() !== '').length;
@@ -2429,7 +2431,8 @@
                 el('td', { class: 'hint', text: fieldCount + ' field' + (fieldCount === 1 ? '' : 's') }),
                 el('td', {}, [el('span', { class: 'state state--' + r.status }, [el('span', { class: 'dot' }), el('span', { text: r.status })])]),
                 el('td', { class: 'num hint', text: String(r.attempts || 0) }),
-                el('td', { class: 'hint', text: r.sentAt ? fmtTime(r.sentAt) : (r.nextAttemptAt ? 'retry ' + fmtTime(r.nextAttemptAt) : '—') })
+                el('td', { class: 'hint', text: r.sentAt ? fmtTime(r.sentAt) : (r.nextAttemptAt ? 'retry ' + fmtTime(r.nextAttemptAt) : '—') }),
+                el('td', {}, [el('button', { class: 'btn btn--sm', text: 'View', title: 'See the message sent to ' + r.email, onclick: () => showSentMessage(state.campaign, r.index) })])
               ]);
             }))
           ])
@@ -2447,6 +2450,76 @@
       } catch (err) {
         bodyWrap.innerHTML = '';
         bodyWrap.appendChild(el('p', { class: 'hint hint--err', style: { padding: '20px' }, text: err.message }));
+      }
+    }
+
+    load();
+  }
+
+  /**
+   * The message one recipient received, rendered by the server with the same
+   * code the sender uses - subject, body and attachments as delivered.
+   * Arrows step through the campaign's recipients in list order.
+   */
+  function showSentMessage(campaign, startIndex) {
+    const total = (campaign && campaign.stats && campaign.stats.total) || 0;
+    if (!campaign || !total) return;
+    let index = Math.min(Math.max(0, startIndex || 0), total - 1);
+    let seq = 0;
+
+    const content = el('div');
+    const close = modal('Message — ' + campaign.name, content, [
+      el('button', { class: 'btn', text: 'Close', onclick: () => close() })
+    ]);
+
+    async function load() {
+      const mine = ++seq;
+      content.innerHTML = '';
+      content.appendChild(el('div', { class: 'skeleton', style: { height: '240px' } }));
+      let msg;
+      try {
+        msg = (await api('campaign', { action: 'message', id: campaign.id, index })).message;
+      } catch (err) {
+        if (mine !== seq) return;
+        content.innerHTML = '';
+        content.appendChild(el('p', { class: 'hint hint--err', text: err.message }));
+        return;
+      }
+      if (mine !== seq) return;
+
+      const when = msg.status === 'sent' && msg.sentAt
+        ? 'Sent ' + fmtET(msg.sentAt)
+        : msg.status === 'queued' ? 'Not sent yet — this is what will go out'
+        : msg.status === 'failed' ? 'Not delivered' + (msg.lastError ? ': ' + msg.lastError : '')
+        : msg.status === 'retrying' ? 'Retrying' + (msg.lastError ? ' — ' + msg.lastError : '')
+        : msg.status;
+
+      content.innerHTML = '';
+      content.appendChild(el('div', { class: 'preview-head' }, [
+        el('div', { class: 'between', style: { gap: '10px' } }, [
+          el('div', { style: { minWidth: 0 } }, [
+            el('div', { style: { fontSize: '13.5px', wordBreak: 'break-word' }, text: msg.subject || '(no subject)' }),
+            el('p', { class: 'hint truncate', text: (msg.from ? 'From ' + msg.from + '  ·  ' : '') + 'To ' + msg.to })
+          ]),
+          el('div', { class: 'row', style: { gap: '6px', flex: 'none' } }, [
+            el('button', { class: 'btn btn--sm', text: '‹', title: 'Previous recipient', disabled: index === 0, onclick: () => { index -= 1; load(); } }),
+            el('span', { class: 'hint', style: { minWidth: '74px', textAlign: 'center' }, text: fmtNum(index + 1) + ' / ' + fmtNum(total) }),
+            el('button', { class: 'btn btn--sm', text: '›', title: 'Next recipient', disabled: index >= total - 1, onclick: () => { index += 1; load(); } })
+          ])
+        ]),
+        el('div', { class: 'row', style: { gap: '8px', marginTop: '8px' } }, [
+          el('span', { class: 'state state--' + msg.status }, [el('span', { class: 'dot' }), el('span', { text: msg.status })]),
+          el('span', { class: 'hint', text: when })
+        ])
+      ]));
+
+      const frame = el('div', { class: 'preview-frame' });
+      if (msg.isHtml) frame.innerHTML = sanitize(msg.html || '<p style="color:#999">Empty body.</p>');
+      else frame.appendChild(el('pre', { style: { whiteSpace: 'pre-wrap', margin: '0', fontFamily: 'inherit' }, text: msg.text || 'Empty body.' }));
+      content.appendChild(frame);
+
+      if (msg.attachments && msg.attachments.length) {
+        content.appendChild(el('p', { class: 'hint', style: { marginTop: '10px' }, text: 'Attachments: ' + msg.attachments.map((a) => a.name + (a.size ? ' (' + fmtBytes(a.size) + ')' : '')).join(', ') }));
       }
     }
 

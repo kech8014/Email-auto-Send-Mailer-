@@ -118,6 +118,9 @@ permanent-failure classification, cap enforcement, pause/resume, a simulated
 crash mid-campaign resumed with no duplicate deliveries, and the security
 boundary (sealed passwords, tampered sessions, campaign-scoped worker tokens).
 
+`node scripts/message.js` checks the monitor's **View message** screen: the
+subject and body it shows for each recipient match what the SMTP sink received.
+
 ---
 
 ## Deploy to Vercel

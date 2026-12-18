@@ -133,13 +133,23 @@ async function hasOutstanding(meta) {
   return false;
 }
 
-function buildMessage(meta, conn, row) {
+/**
+ * The subject and body one recipient receives. Shared by the sender and by the
+ * "view message" screen, so what the screen shows is what was mailed.
+ */
+function renderContent(meta, row) {
   const fields = Object.assign({}, row.fields, { email: row.email });
   const subject = engine.render(meta.subject, fields);
   const rendered = engine.render(meta.body, fields, null, { html: Boolean(meta.isHtml) });
+  return {
+    subject,
+    html: meta.isHtml ? rendered : null,
+    text: meta.isHtml ? engine.textFromHtml(rendered) : rendered
+  };
+}
 
-  const html = meta.isHtml ? rendered : null;
-  const text = meta.isHtml ? engine.textFromHtml(rendered) : rendered;
+function buildMessage(meta, conn, row) {
+  const { subject, html, text } = renderContent(meta, row);
 
   const message = {
     from: conn.fromName ? '"' + conn.fromName.replace(/"/g, '') + '" <' + conn.email + '>' : conn.email,
@@ -523,4 +533,4 @@ async function sweep(onlyWs) {
   return { checked: ids.length, revived };
 }
 
-module.exports = { runTick, sweep, chain, workerToken, verifyWorkerToken, baseUrl, buildMessage };
+module.exports = { runTick, sweep, chain, workerToken, verifyWorkerToken, baseUrl, buildMessage, renderContent };
