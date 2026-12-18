@@ -30,7 +30,7 @@ There is no open tracking, no click tracking, no invented delivery metrics.
 | Sending | **Every message waits a fresh random gap, weighted toward the short end of a 5s–2m window** (`GAP_BUCKETS` in `api/_engine.js`), hourly (200) and daily (1500) caps, exponential backoff on transient errors, permanent-failure classification, pause / resume / stop, retry-failed |
 | Monitoring | SSE live feed with per-recipient state, progress, current rate, ETA, elapsed time, next-send countdown, timestamped activity log |
 | History | Every campaign with counts, duration, status and attachments; open one to inspect every recipient and event |
-| Replies | Reads replies to campaigns from each mailbox (IMAP, or Microsoft Graph), has Claude classify them and draft an answer, and sends an answer only after a person approves it — see [Replies and AI answers](#replies-and-ai-answers) |
+| Replies | Reads replies to campaigns from each mailbox (IMAP, or Microsoft Graph); each person's own Claude Code (or, optionally, the Claude API) classifies them and drafts an answer; an answer is sent only after a person approves it — see [Replies and AI answers](#replies-and-ai-answers) |
 | Compliance | `List-Unsubscribe` header on every message, suppression list, plain-text alternative generated from the HTML |
 
 **It does not** attempt to evade provider limits, anti-spam controls, or CAPTCHAs.
@@ -126,6 +126,10 @@ subject and body it shows for each recipient match what the SMTP sink received.
 fake Anthropic API and a fake Microsoft: which replies are kept, the draft,
 sending in the same thread, and that the API key never reaches the browser.
 
+`node scripts/mcp.js` drives the Claude Code connector over HTTP as Claude Code
+does: tokens, workspace isolation, the tools, and that saved drafts reach the
+Replies page without anything being sent.
+
 ---
 
 ## Deploy to Vercel
@@ -147,7 +151,7 @@ sending in the same thread, and that the API key never reaches the browser.
    | `BLOB_READ_WRITE_TOKEN` | one store | persistence (alternative) |
    | `CRON_SECRET` | recommended | authorises the cron sweep |
    | `PUBLIC_BASE_URL` | if custom domain | origin the worker chains to |
-   | `ANTHROPIC_API_KEY` | for AI answers | Claude drafts answers on the Replies page; a key can also be saved in Settings instead |
+   | `ANTHROPIC_API_KEY` | optional | drafts answers automatically through the Claude API, billed per use; not needed when people draft with Claude Code |
 
 4. **Deploy.** `vercel.json` already sets the function durations (60s for the
    tick, stream, connection test and campaign endpoints) and registers the
@@ -213,7 +217,19 @@ it if you like, and press **Send answer**.
   Only messages from addresses a campaign actually sent to, received after that
   send, are kept; everything else in the inbox is ignored and nothing is marked
   read.
-- **Drafting.** Each new reply goes to Claude with the email that person
+- **Drafting with Claude Code (no extra cost).** Each person connects their own
+  Claude Code once: **Settings → AI replies → Connect Claude Code** shows a
+  `claude mcp add …` command to run in Terminal. Kech is then an MCP server
+  (`/api/mcp`) for that Claude Code, with four tools: `check_replies`,
+  `list_replies`, `get_reply` and `save_draft`, and a `draft_replies` prompt
+  (type `/mcp__kech__draft_replies` in Claude Code). Claude reads each reply and
+  saves a draft, using the person's own Claude plan. There is no tool that
+  sends: drafts wait on the Replies page. The token is shown once, only a keyed
+  hash is stored, it reaches only that person's workspace, and a new command or
+  **Disconnect** cuts the old one off.
+- **Drafting with the API (optional, paid).** With an Anthropic API key, Kech
+  drafts by itself when replies arrive. Each new reply goes to Claude with the
+  email that person
   received, what they wrote, and what you put in **Settings → AI replies**
   (about you and your offer, how to answer, sign-off, signature). Claude sorts
   it (interested, question, not now, retired, not interested, unsubscribe, out
@@ -224,7 +240,7 @@ it if you like, and press **Send answer**.
   under their message (`In-Reply-To` / `References`), and a copy is filed in
   Sent. It is noted in the campaign's activity log.
 - **Do-not-contact.** One button adds the sender to the suppression list.
-- **The key.** `ANTHROPIC_API_KEY` in Vercel, or a key pasted in Settings
+- **The key (API only).** `ANTHROPIC_API_KEY` in Vercel, or a key pasted in Settings
   (stored encrypted, never returned to the browser). The environment variable
   wins when both are set. Drafts use the Claude API and are billed to that key;
   if Claude declines a request, the API retries it on another model
@@ -255,6 +271,8 @@ matching status.
 | `/api/upload` | attachment upload (default action), `delete` |
 | `/api/settings` | `get` `save` `suppression-list` `suppression-add` |
 | `/api/replies` | `list` `sync` `get` `draft` `save-draft` `send` `dismiss` `restore` `suppress` |
+| `/api/mcp` | MCP (Streamable HTTP, JSON-RPC over `POST`) for Claude Code; `Authorization: Bearer kech_…` from Settings, not the session cookie |
+| `/api/settings` → Claude Code | `claude-code-connect` `claude-code-disconnect` |
 | `/api/stream?id=<campaignId>` | `GET`, `text/event-stream`; frames carry the full authoritative campaign state |
 | `/api/tick` | `GET`/`POST`; worker only — authorised by a campaign-scoped worker token, the cron header/`CRON_SECRET`, or a live session |
 | `/api/health` | `GET`; store driver, configuration checks, active campaigns, warnings |

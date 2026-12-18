@@ -362,4 +362,61 @@ async function mailboxStatus(ws) {
   return out;
 }
 
-module.exports = { sync, listReplies, getReply, saveReply, mailboxStatus, splitQuoted, looksAutomatic, readability };
+
+// ---- shared by the Replies screen (api/replies.js) and the Claude Code connector (api/mcp.js)
+
+/** What a list shows: enough to scan, not the whole thread. */
+function brief(r) {
+  return {
+    id: r.id,
+    from: r.from,
+    fromName: r.fromName,
+    subject: r.subject,
+    snippet: String(r.text || '').replace(/\s+/g, ' ').slice(0, 220),
+    receivedAt: r.receivedAt,
+    campaignId: r.campaignId,
+    campaignName: r.campaignName,
+    mailbox: r.mailbox,
+    status: r.status,
+    automatic: Boolean(r.automatic),
+    category: r.ai ? r.ai.category : null,
+    summary: r.ai ? r.ai.summary : null,
+    shouldReply: r.ai ? r.ai.shouldReply : null,
+    hasDraft: Boolean(r.draft && String(r.draft.body || '').trim()),
+    draftedBy: r.ai ? (r.ai.model === 'claude-code' ? 'claude-code' : 'api') : null,
+    sentAt: r.sentAt || null
+  };
+}
+
+/** The email that person received from the campaign, as plain text. */
+async function originalFor(reply) {
+  const meta = await engine.getMeta(reply.campaignId);
+  if (!meta) return { subject: '', text: '(The campaign was deleted, so the original email is not available.)' };
+  const row = (await engine.readRecipients(meta.id, reply.recipientIndex, 1))[0];
+  if (!row) return { subject: meta.subject || '', text: '' };
+  const content = require('./_worker').renderContent(meta, row);
+  return { subject: content.subject, text: content.text };
+}
+
+function replySubject(subject) {
+  const s = String(subject || '').trim();
+  return /^(re|aw|sv|rv)\s*:/i.test(s) ? s : 'Re: ' + s;
+}
+
+/**
+ * Store a classification and draft on a reply. The draft gets the sign-off and
+ * signature from Settings. Nothing is sent: a person sends it from the Replies screen.
+ * `force` keeps a draft even when Claude advised not answering (a reviewer asked for one).
+ */
+async function applyDraft(ws, reply, result, settings, force) {
+  reply.ai = result;
+  reply.aiError = null;
+  const keep = (result.shouldReply || force) && String(result.body || '').trim();
+  reply.draft = keep
+    ? { subject: replySubject(reply.subject), body: require('./_ai').withSignature(result.body, settings) }
+    : null;
+  if (reply.status === 'new') reply.status = 'drafted';
+  return saveReply(ws, reply);
+}
+
+module.exports = { sync, listReplies, getReply, saveReply, mailboxStatus, splitQuoted, looksAutomatic, readability, brief, originalFor, replySubject, applyDraft };

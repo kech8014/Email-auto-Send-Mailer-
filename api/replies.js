@@ -7,7 +7,7 @@ const ai = require('./_ai');
 const graph = require('./_graph');
 const providers = require('./_providers');
 const sent = require('./_sent');
-const worker = require('./_worker');
+const connector = require('./_connector');
 
 /**
  * Replies to campaigns: check the mailboxes, draft answers with Claude, and send
@@ -16,27 +16,7 @@ const worker = require('./_worker');
  */
 
 const wsOf = (session) => (session && session.ws) || 'default';
-
-/** What the list shows: enough to scan, not the whole thread. */
-function brief(r) {
-  return {
-    id: r.id,
-    from: r.from,
-    fromName: r.fromName,
-    subject: r.subject,
-    snippet: String(r.text || '').replace(/\s+/g, ' ').slice(0, 220),
-    receivedAt: r.receivedAt,
-    campaignId: r.campaignId,
-    campaignName: r.campaignName,
-    mailbox: r.mailbox,
-    status: r.status,
-    automatic: Boolean(r.automatic),
-    category: r.ai ? r.ai.category : null,
-    summary: r.ai ? r.ai.summary : null,
-    shouldReply: r.ai ? r.ai.shouldReply : null,
-    sentAt: r.sentAt || null
-  };
-}
+const { brief, originalFor, replySubject } = inbox;
 
 async function overview(ws) {
   const settings = await engine.getSettings(ws);
@@ -47,27 +27,14 @@ async function overview(ws) {
     else if (r.status === 'dismissed') counts.dismissed += 1;
     else counts.toAnswer += 1;
   }
+  const link = await connector.status(ws);
   return {
     replies: replies.map(brief),
     counts,
     mailboxes: await inbox.mailboxStatus(ws),
-    ai: { configured: Boolean(ai.apiKey(settings)), source: ai.keySource(settings), model: ai.MODEL }
+    ai: { configured: Boolean(ai.apiKey(settings)), source: ai.keySource(settings), model: ai.MODEL },
+    claudeCode: { connected: Boolean(link), lastUsedAt: link ? link.lastUsedAt || null : null }
   };
-}
-
-/** The email that person received from the campaign, as plain text. */
-async function originalFor(reply) {
-  const meta = await engine.getMeta(reply.campaignId);
-  if (!meta) return { subject: '', text: '(The campaign was deleted, so the original email is not available.)' };
-  const row = (await engine.readRecipients(meta.id, reply.recipientIndex, 1))[0];
-  if (!row) return { subject: meta.subject || '', text: '' };
-  const content = worker.renderContent(meta, row);
-  return { subject: content.subject, text: content.text };
-}
-
-function replySubject(subject) {
-  const s = String(subject || '').trim();
-  return /^(re|aw|sv|rv)\s*:/i.test(s) ? s : 'Re: ' + s;
 }
 
 /** Send an approved answer from the mailbox the reply came to, in the same thread. */
@@ -169,13 +136,7 @@ module.exports = http.protect(async (req, res, session) => {
         await inbox.saveReply(ws, reply);
         return http.json(res, err.kind === 'config' ? 400 : 502, { error: err.message, kind: err.kind || 'error' });
       }
-      reply.ai = result;
-      reply.aiError = null;
-      reply.draft = result.shouldReply || body.instruction
-        ? { subject: replySubject(reply.subject), body: ai.withSignature(result.body, settings) }
-        : null;
-      if (reply.status === 'new') reply.status = 'drafted';
-      await inbox.saveReply(ws, reply);
+      await inbox.applyDraft(ws, reply, result, settings, Boolean(body.instruction));
       return http.json(res, 200, { reply, brief: brief(reply) });
     }
 

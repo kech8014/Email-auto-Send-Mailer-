@@ -101,11 +101,13 @@ function clip(text, max) {
  * `original` is the email we sent that person: { subject, text }.
  * `extra` is an optional instruction from the person reviewing ("shorter").
  */
-async function draftReply({ settings, reply, original, extra }) {
-  const key = apiKey(settings);
-  if (!key) throw new AiError('No Anthropic API key. Add one in Settings, under AI replies.', 'config');
-
-  const content = [
+/**
+ * What Claude is given for one reply: the sender's notes, the email we sent, and
+ * their reply. Claude Code reads the same text through the connector (api/mcp.js),
+ * so a draft is written from the same facts whichever Claude writes it.
+ */
+function buildPrompt({ settings, reply, original, extra }) {
+  return [
     profileText(settings),
     '',
     '<email_we_sent>',
@@ -127,6 +129,28 @@ async function draftReply({ settings, reply, original, extra }) {
     'Today is ' + new Date().toUTCString().slice(0, 16) + '.',
     extra && String(extra).trim() ? '\nThe person reviewing the draft asks: ' + String(extra).trim().slice(0, 500) : ''
   ].filter((l) => l !== null).join('\n');
+}
+
+/** A classification and draft in the stored shape, from SCHEMA's snake_case fields. */
+function normalizeResult(parsed, model, usage) {
+  const category = CATEGORIES.includes(parsed.category) ? parsed.category : 'other';
+  return {
+    category,
+    summary: String(parsed.summary || '').slice(0, 400),
+    shouldReply: Boolean(parsed.should_reply),
+    reason: String(parsed.reason || '').slice(0, 400),
+    suggestSuppress: Boolean(parsed.suggest_suppress),
+    body: String(parsed.reply_body || '').trim().slice(0, 20000),
+    model: model || MODEL,
+    usage: usage || null,
+    at: Date.now()
+  };
+}
+
+async function draftReply({ settings, reply, original, extra }) {
+  const key = apiKey(settings);
+  if (!key) throw new AiError('No Anthropic API key. Add one in Settings, under AI replies.', 'config');
+  const content = buildPrompt({ settings, reply, original, extra });
 
   let response;
   try {
@@ -158,18 +182,8 @@ async function draftReply({ settings, reply, original, extra }) {
   } catch (_) {
     throw new AiError('Claude returned something that could not be read. Try again.', 'error');
   }
-  if (!CATEGORIES.includes(parsed.category)) parsed.category = 'other';
-  return {
-    category: parsed.category,
-    summary: String(parsed.summary || '').slice(0, 400),
-    shouldReply: Boolean(parsed.should_reply),
-    reason: String(parsed.reason || '').slice(0, 400),
-    suggestSuppress: Boolean(parsed.suggest_suppress),
-    body: String(parsed.reply_body || '').trim(),
-    model: response.model || MODEL,
-    usage: response.usage ? { input: response.usage.input_tokens, output: response.usage.output_tokens } : null,
-    at: Date.now()
-  };
+  return normalizeResult(parsed, response.model || MODEL,
+    response.usage ? { input: response.usage.input_tokens, output: response.usage.output_tokens } : null);
 }
 
 /** Map SDK errors to something a person can act on. */
@@ -193,4 +207,4 @@ function withSignature(body, settings) {
   return [String(body || '').trim(), signoff.trim(), signature].filter(Boolean).join('\n\n');
 }
 
-module.exports = { draftReply, withSignature, apiKey, keySource, AiError, CATEGORIES, MODEL };
+module.exports = { draftReply, buildPrompt, normalizeResult, withSignature, apiKey, keySource, AiError, CATEGORIES, MODEL, SYSTEM, SCHEMA };

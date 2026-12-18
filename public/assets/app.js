@@ -2950,11 +2950,19 @@
       banners.innerHTML = '';
       const d = view.data;
       if (!d) return;
-      if (!d.ai.configured) {
-        banners.appendChild(el('div', { class: 'callout callout--warn', style: { marginBottom: '12px' } }, [
-          el('div', { style: { fontSize: '13px' }, text: 'Claude is not set up yet, so replies are collected but no answers are drafted.' }),
+      const waiting = d.replies.filter((r) => isOpenReply(r) && !r.category).length;
+      if (!d.ai.configured && d.claudeCode && d.claudeCode.connected) {
+        if (waiting) banners.appendChild(el('div', { class: 'callout', style: { marginBottom: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: waiting + (waiting === 1 ? ' reply is' : ' replies are') + ' waiting for a draft. In Claude Code, type ' + CLAUDE_CODE_PROMPT + ', then press “Check for replies” here to see the drafts.' }),
           el('div', { class: 'row', style: { marginTop: '10px' } }, [
-            el('button', { class: 'btn btn--sm', text: 'Add an Anthropic API key in Settings', onclick: () => go('settings') })
+            el('button', { class: 'btn btn--sm', text: 'Copy ' + CLAUDE_CODE_PROMPT, onclick: () => copyText(CLAUDE_CODE_PROMPT, 'Copied') })
+          ])
+        ]));
+      } else if (!d.ai.configured) {
+        banners.appendChild(el('div', { class: 'callout callout--warn', style: { marginBottom: '12px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: 'Connect your Claude Code to have Claude draft the answers, at no extra cost. Until then, replies are collected here and you write the answers yourself.' }),
+          el('div', { class: 'row', style: { marginTop: '10px' } }, [
+            el('button', { class: 'btn btn--sm', text: 'Connect Claude Code in Settings', onclick: () => go('settings') })
           ])
         ]));
       }
@@ -3016,7 +3024,7 @@
             categoryTag(r.category),
             r.status === 'sent' ? el('span', { class: 'cat cat--good', text: 'Answered' }) : null,
             r.status === 'dismissed' ? el('span', { class: 'cat', text: 'Dismissed' }) : null,
-            r.status === 'drafted' && r.shouldReply ? el('span', { class: 'cat', text: 'Draft ready' }) : null,
+            r.status === 'drafted' && r.hasDraft ? el('span', { class: 'cat', text: 'Draft ready' }) : null,
             r.automatic ? el('span', { class: 'cat', text: 'Automatic' }) : null,
             el('span', { class: 'hint truncate', text: r.campaignName || '' })
           ]),
@@ -3086,7 +3094,7 @@
           ]),
           categoryTag(ai && ai.category)
         ]),
-        ai && ai.summary ? el('p', { class: 'hint', style: { marginTop: '10px', color: 'var(--text-2)' }, text: 'Claude: ' + ai.summary }) : null,
+        ai && ai.summary ? el('p', { class: 'hint', style: { marginTop: '10px', color: 'var(--text-2)' }, text: (ai.model === 'claude-code' ? 'Claude Code: ' : 'Claude: ') + ai.summary }) : null,
         el('div', { style: { fontSize: '13px', marginTop: '14px', color: 'var(--text-2)' }, text: reply.subject || '(no subject)' }),
         el('pre', { class: 'reply-quote', style: { marginTop: '10px' }, text: reply.text || '(empty)' })
       ]);
@@ -3198,7 +3206,9 @@
       const configured = view.data && view.data.ai.configured;
       editor.appendChild(el('div', { class: 'row', style: { gap: '8px', marginTop: '10px' } }, configured
         ? [instruction, redo]
-        : [el('p', { class: 'hint', text: 'Add an Anthropic API key in Settings to have Claude draft answers.' })]));
+        : [el('p', { class: 'hint', text: view.data && view.data.claudeCode && view.data.claudeCode.connected
+          ? (ai ? 'To change the draft, edit it here, or ask Claude Code: “redo the Kech draft for ' + reply.from + ', …”.' : 'To get a draft, type ' + CLAUDE_CODE_PROMPT + ' in Claude Code, then press “Check for replies”.')
+          : 'Connect Claude Code in Settings to have Claude draft answers.' })]));
       instruction.style.flex = '1';
       instruction.addEventListener('keydown', (e) => { if (e.key === 'Enter') redo.click(); });
 
@@ -3386,7 +3396,7 @@
       ])
     ]));
 
-    wrap.appendChild(aiCard(s));
+    wrap.appendChild(aiCard(s, data.claudeCode));
 
     // Only the owner sees this. Everyone else works in their own workspace.
     if (state.user && state.user.admin) wrap.appendChild(peopleCard());
@@ -3409,7 +3419,76 @@
   }
 
   /** Settings card: the Anthropic key and what Claude should know when it drafts answers. */
-  function aiCard(s) {
+  /** The prompt to give Claude Code. Kept in one place for the copy buttons. */
+  const CLAUDE_CODE_PROMPT = '/mcp__kech__draft_replies';
+
+  async function copyText(value, label) {
+    try { await navigator.clipboard.writeText(value); toast((label || 'Copied') + ' — paste it where it goes', 'ok'); }
+    catch (_) { toast('Could not copy. Select the text and copy it by hand.', 'err'); }
+  }
+
+  /** Show the connect command once, with what to do next. */
+  function showClaudeCodeCommand(res) {
+    const box = el('textarea', { class: 'textarea textarea--code', rows: '4', readonly: true, style: { minHeight: '0' } }, [res.command]);
+    const close = modal('Connect Claude Code', el('div', {}, [
+      el('p', { class: 'lede', text: 'Copy this command and run it once in the Terminal of the computer where you use Claude Code. It is shown only now; if you lose it, create a new one.' }),
+      el('div', { class: 'field', style: { marginTop: '14px' } }, [box]),
+      el('div', { class: 'rules', style: { marginTop: '16px' } }, [
+        el('div', { class: 'rule' }, [el('span', { class: 'n', text: '1' }), el('div', {}, [
+          el('div', { style: { fontSize: '13px' }, text: 'Run the command in Terminal' }),
+          el('div', { class: 'hint', text: 'It adds “kech” to your Claude Code, for every folder.' })
+        ])]),
+        el('div', { class: 'rule' }, [el('span', { class: 'n', text: '2' }), el('div', {}, [
+          el('div', { style: { fontSize: '13px' }, text: 'Open Claude Code and type ' + CLAUDE_CODE_PROMPT }),
+          el('div', { class: 'hint', text: 'Or just ask: “draft answers to my Kech replies”. Claude checks your mailboxes and saves a draft for each reply. It cannot send anything.' })
+        ])]),
+        el('div', { class: 'rule' }, [el('span', { class: 'n', text: '3' }), el('div', {}, [
+          el('div', { style: { fontSize: '13px' }, text: 'Review and send on the Replies page' }),
+          el('div', { class: 'hint', text: 'Every answer waits for you to read it and press Send.' })
+        ])])
+      ])
+    ]), [
+      el('button', { class: 'btn', text: 'Close', onclick: () => { close(); render(); } }),
+      el('button', { class: 'btn btn--primary', text: 'Copy command', onclick: () => { box.select(); copyText(res.command, 'Command copied'); } })
+    ]);
+    box.addEventListener('focus', () => box.select());
+  }
+
+  function claudeCodeBlock(link) {
+    const connected = link && link.connected;
+    const connect = async (e) => {
+      if (connected) {
+        const ok = await confirmDialog('Create a new command?', 'The command you ran before stops working. Run the new one on each computer where you use Claude Code with Kech.', 'Create new command');
+        if (!ok) return;
+      }
+      e.target.disabled = true;
+      try { showClaudeCodeCommand(await api('settings', { action: 'claude-code-connect' })); }
+      catch (err) { toast(err.message, 'err'); }
+      e.target.disabled = false;
+    };
+    return el('div', { class: 'callout', style: { marginTop: '16px' } }, [
+      el('div', { class: 'between', style: { gap: '12px', flexWrap: 'wrap' } }, [
+        el('div', { style: { minWidth: 0 } }, [
+          el('div', { style: { fontSize: '13.5px' }, text: 'Claude Code — included in your Claude plan' }),
+          el('div', { class: 'hint', style: { marginTop: '4px', maxWidth: '62ch' }, text: connected
+            ? 'Connected' + (link.lastUsedAt ? ', last used ' + fmtDateTime(link.lastUsedAt) : ', not used yet') + '. In Claude Code, type ' + CLAUDE_CODE_PROMPT + ' to draft answers.'
+            : 'No extra cost. Your own Claude Code writes the drafts when you ask it to, then you review and send them here.' })
+        ]),
+        el('div', { class: 'row', style: { gap: '8px', flex: 'none' } }, [
+          el('button', { class: 'btn btn--sm' + (connected ? '' : ' btn--primary'), text: connected ? 'New command' : 'Connect Claude Code', onclick: connect }),
+          connected ? el('button', { class: 'btn btn--sm', text: 'Disconnect', onclick: async (e) => {
+            const ok = await confirmDialog('Disconnect Claude Code?', 'Claude Code can no longer read your replies or save drafts until you connect it again.', 'Disconnect');
+            if (!ok) return;
+            e.target.disabled = true;
+            try { await api('settings', { action: 'claude-code-disconnect' }); toast('Claude Code disconnected', 'ok'); render(); }
+            catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+          } }) : null
+        ])
+      ])
+    ]);
+  }
+
+  function aiCard(s, claudeCode) {
     s.ai = s.ai || {};
     const a = s.ai;
     const area = (label, key, rows, placeholder, hint) => el('div', { class: 'field', style: { marginTop: '14px' } }, [
@@ -3421,15 +3500,16 @@
     let keyLine;
     if (a.keySource === 'environment') keyLine = 'Using the key set on the server (ANTHROPIC_API_KEY). A key saved here is ignored while that one is set.';
     else if (a.keySaved) keyLine = 'A key is saved (' + (a.keyHint || 'hidden') + '). It is stored encrypted and never shown again. Paste a new one to replace it.';
-    else keyLine = 'No key yet. Create one at console.anthropic.com → API keys, paste it here and save.';
+    else keyLine = 'Not needed with Claude Code. With a key, drafts are written automatically when replies arrive, billed by Anthropic per reply.';
 
     const keyInput = el('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: a.keySaved ? 'Paste a new key to replace it' : 'sk-ant-…', oninput: (e) => { a.key = e.target.value.trim(); } });
 
     return el('div', { class: 'card card--pad-lg', style: { marginTop: '14px' } }, [
       el('span', { class: 'label', text: 'AI replies' }),
       el('p', { class: 'hint', style: { marginTop: '6px', maxWidth: '70ch' }, text: 'Claude drafts answers to people who reply to your campaigns. You read and edit every answer before it is sent; nothing goes out on its own.' }),
+      claudeCodeBlock(claudeCode),
       el('div', { class: 'field', style: { marginTop: '16px' } }, [
-        el('label', { class: 'label', text: 'Anthropic API key' }),
+        el('label', { class: 'label', text: 'Optional: Anthropic API key (paid per use)' }),
         el('div', { class: 'row', style: { gap: '8px' } }, [
           keyInput,
           a.keySaved ? el('button', { class: 'btn btn--sm', text: 'Remove key', onclick: async (e) => {
