@@ -14,7 +14,21 @@ const worker = require('./_worker');
  * reconnect or a page reload can never leave the UI showing stale progress.
  */
 
-const FRAME_INTERVAL_MS = 1500;
+const FRAME_INTERVAL_MS = 5000;
+
+// Several viewers of one campaign (or a reconnect) share one store read. Each read
+// is a billable command and the campaign document is large.
+const META_CACHE_MS = 3000;
+const metaCache = globalThis.__kechStreamMeta || (globalThis.__kechStreamMeta = new Map());
+
+function readMeta(id) {
+  const hit = metaCache.get(id);
+  if (hit && Date.now() - hit.at < META_CACHE_MS) return hit.promise;
+  const promise = engine.getMeta(id);
+  metaCache.set(id, { at: Date.now(), promise });
+  promise.catch(() => metaCache.delete(id));
+  return promise;
+}
 const STREAM_BUDGET_MS = 50000;
 
 module.exports = async (req, res) => {
@@ -52,7 +66,7 @@ module.exports = async (req, res) => {
   while (!closed && Date.now() - startedAt < STREAM_BUDGET_MS) {
     let meta;
     try {
-      meta = await engine.getMeta(id);
+      meta = await readMeta(id);
     } catch (err) {
       send('error', { message: 'State read failed' });
       break;

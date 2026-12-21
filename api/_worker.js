@@ -507,6 +507,12 @@ async function runTick(campaignId) {
 }
 
 /** Restart any chain that died - called by cron and by the dashboard heartbeat. */
+// Campaigns seen finished are not read again by the sweep for a while: each read
+// is a billable store command and a finished campaign does not come back to life
+// on its own. A person restarting one is picked up once this window passes.
+const SETTLED_TTL_MS = 10 * 60 * 1000;
+const settled = globalThis.__kechSettled || (globalThis.__kechSettled = new Map());
+
 async function sweep(onlyWs) {
   const users = require('./_users');
   const workspaces = onlyWs ? [onlyWs] : await users.allWorkspaces();
@@ -514,8 +520,13 @@ async function sweep(onlyWs) {
   for (const ws of workspaces) ids.push(...(await store.listCampaignIds(ws)));
   const revived = [];
   for (const id of ids) {
+    if ((settled.get(id) || 0) > Date.now()) continue;
     const meta = await engine.getMeta(id);
-    if (!meta || (meta.status !== 'running' && meta.status !== 'scheduled')) continue;
+    if (!meta) continue;
+    if (meta.status !== 'running' && meta.status !== 'scheduled') {
+      settled.set(id, Date.now() + SETTLED_TTL_MS);
+      continue;
+    }
     if (meta.status === 'scheduled') {
       const lastSeen = meta.worker && meta.worker.lastTickAt ? meta.worker.lastTickAt : 0;
       const timeHasCome = (meta.scheduledStartAt || 0) <= Date.now() + 5000;

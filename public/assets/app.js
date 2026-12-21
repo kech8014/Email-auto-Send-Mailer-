@@ -3729,11 +3729,11 @@
   let heartbeat = null;
   function startHeartbeat() {
     clearInterval(heartbeat);
-    // Every 30 seconds, and also from a background tab: a Kech page left open is the
+    // Every 5 minutes (each sweep reads the store, which is metered), and also from a background tab: a Kech page left open is the
     // watchdog that restarts a stalled campaign, so it must not go quiet when unfocused.
     heartbeat = setInterval(() => {
       fetch('/api/tick?sweep=1', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{"sweep":true}' }).catch(() => {});
-    }, 30000);
+    }, 300000);
   }
 
   // ==========================================================================

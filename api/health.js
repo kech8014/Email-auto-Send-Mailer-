@@ -22,7 +22,7 @@ module.exports = async (req, res) => {
     checks.mailboxConnected = Boolean(await engine.getConnection());
     const ids = await store.listCampaignIds();
     let active = 0;
-    for (const id of ids.slice(0, 50)) {
+    for (const id of ids.slice(0, 10)) {
       const meta = await engine.getMeta(id);
       if (meta && meta.status === 'running') active += 1;
     }
