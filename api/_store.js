@@ -5,6 +5,9 @@
  * everything the worker needs is written here after every state transition.
  *
  * Drivers, in order of preference:
+ *   postgres - Neon / Vercel Postgres via DATABASE_URL. Strongly consistent, no
+ *            per-command quota, real atomic locks. Everything lives in one
+ *            key/value table that is created on first use.
  *   redis  - Upstash/Vercel KV REST. Strongly consistent; the right choice for
  *            production because the worker reads its own writes immediately.
  *   blob   - Vercel Blob. Zero provisioning, good enough for a single-writer
@@ -16,8 +19,10 @@ const REDIS_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_
 const REDIS_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 const HAS_REDIS = Boolean(REDIS_URL && REDIS_TOKEN);
 const HAS_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const PG_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+const HAS_PG = Boolean(PG_URL);
 
-const driver = HAS_REDIS ? 'redis' : HAS_BLOB ? 'blob' : 'memory';
+const driver = HAS_PG ? 'postgres' : HAS_REDIS ? 'redis' : HAS_BLOB ? 'blob' : 'memory';
 const memory = globalThis.__kechMemoryStore || (globalThis.__kechMemoryStore = new Map());
 
 async function redisCmd(command) {
@@ -28,6 +33,26 @@ async function redisCmd(command) {
   });
   if (!res.ok) throw new Error(`Store error ${res.status}: ${await res.text()}`);
   return (await res.json()).result;
+}
+
+// ---------------------------------------------------------------- postgres --
+
+let pgSql = null;
+let pgReady = null;
+
+/** Run one parameterised statement, creating the table the first time. */
+async function pg(text, params) {
+  if (!pgSql) {
+    const { neon } = require('@neondatabase/serverless');
+    pgSql = neon(PG_URL);
+  }
+  if (!pgReady) {
+    pgReady = pgSql.query(
+      'CREATE TABLE IF NOT EXISTS kech_kv (key text PRIMARY KEY, value jsonb NOT NULL, expires_at timestamptz)'
+    ).catch((err) => { pgReady = null; throw err; });
+  }
+  await pgReady;
+  return pgSql.query(text, params || []);
 }
 
 const KEY_PREFIX = 'kech/';
@@ -64,6 +89,10 @@ async function blobSet(key, value) {
 }
 
 async function get(key) {
+  if (driver === 'postgres') {
+    const rows = await pg('SELECT value FROM kech_kv WHERE key = $1 AND (expires_at IS NULL OR expires_at > now())', [key]);
+    return rows.length ? rows[0].value : null;
+  }
   if (driver === 'redis') {
     const raw = await redisCmd(['GET', KEY_PREFIX + key]);
     return raw ? JSON.parse(raw) : null;
@@ -74,12 +103,20 @@ async function get(key) {
 }
 
 async function set(key, value) {
+  if (driver === 'postgres') {
+    await pg(
+      'INSERT INTO kech_kv (key, value, expires_at) VALUES ($1, $2::jsonb, NULL) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = NULL',
+      [key, JSON.stringify(value)]
+    );
+    return;
+  }
   if (driver === 'redis') return void (await redisCmd(['SET', KEY_PREFIX + key, JSON.stringify(value)]));
   if (driver === 'blob') return blobSet(key, value);
   memory.set(key, JSON.stringify(value));
 }
 
 async function del(key) {
+  if (driver === 'postgres') return void (await pg('DELETE FROM kech_kv WHERE key = $1', [key]));
   if (driver === 'redis') return void (await redisCmd(['DEL', KEY_PREFIX + key]));
   if (driver === 'blob') {
     const { del: blobDel } = require('@vercel/blob');
@@ -157,6 +194,11 @@ async function unindexCampaign(id, ws) {
  * of an index can be found again. Returns null when the driver cannot list.
  */
 async function scanKeys(prefix) {
+  if (driver === 'postgres') {
+    const like = prefix.replace(/[\\%_]/g, '\\$&') + '%';
+    const rows = await pg("SELECT key FROM kech_kv WHERE key LIKE $1 ESCAPE '\\' AND (expires_at IS NULL OR expires_at > now())", [like]);
+    return rows.map((r) => r.key);
+  }
   if (driver === 'redis') {
     const keys = [];
     let cursor = '0';
@@ -189,6 +231,18 @@ async function scanKeys(prefix) {
 async function acquireLock(name, ttlMs = 90000) {
   const key = `lock/${name}`;
   const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  if (driver === 'postgres') {
+    // Atomic: take the row if it does not exist, or if the previous lease expired.
+    const rows = await pg(
+      `INSERT INTO kech_kv (key, value, expires_at)
+       VALUES ($1, $2::jsonb, now() + ($3 || ' milliseconds')::interval)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
+       WHERE kech_kv.expires_at IS NULL OR kech_kv.expires_at <= now()
+       RETURNING key`,
+      [key, JSON.stringify({ token }), String(ttlMs)]
+    );
+    return rows.length ? token : null;
+  }
   if (driver === 'redis') {
     const ok = await redisCmd(['SET', KEY_PREFIX + key, token, 'NX', 'PX', String(ttlMs)]);
     return ok ? token : null;
@@ -201,6 +255,10 @@ async function acquireLock(name, ttlMs = 90000) {
 
 async function releaseLock(name, token) {
   const key = `lock/${name}`;
+  if (driver === 'postgres') {
+    await pg("DELETE FROM kech_kv WHERE key = $1 AND value->>'token' = $2", [key, token]);
+    return;
+  }
   if (driver === 'redis') {
     const current = await redisCmd(['GET', KEY_PREFIX + key]);
     if (current === token) await redisCmd(['DEL', KEY_PREFIX + key]);

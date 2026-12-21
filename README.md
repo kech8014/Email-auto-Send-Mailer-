@@ -136,7 +136,7 @@ Replies page without anything being sent.
 
 1. **Create the project** and push this directory.
 
-2. **Add a persistent store.** In the project's Storage tab, create either an
+2. **Add a persistent store.** Preferred: a Postgres (Neon) database from the Storage tab — it injects `DATABASE_URL`, takes priority over the others and has no per-command quota. Otherwise, in the project's Storage tab, create either an
    Upstash/KV database (preferred — strongly consistent) or a Blob store. The
    integration injects `KV_REST_API_URL`/`KV_REST_API_TOKEN` or
    `BLOB_READ_WRITE_TOKEN` for you.
