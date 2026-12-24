@@ -244,6 +244,17 @@ async function main() {
   const annDraft = await call(repliesApi, owner, { action: 'draft', id: ann.id });
   check('an unsubscribe request gets no draft and a suggestion to stop', annDraft.json.reply.draft === null && annDraft.json.reply.ai.suggestSuppress === true, JSON.stringify(annDraft.json.reply.ai));
 
+  console.log('\nOne signature per mailbox');
+  const bodyOf = async (id) => (await call(repliesApi, owner, { action: 'get', id })).json.reply.draft.body;
+  const sign = (signatures) => call(settingsApi, owner, { action: 'save', ai: { signatures } });
+  const own = await sign({ 'Sender@Firm.test': 'Leo Test\nOther Co' });
+  check('a mailbox signature is saved', own.json.settings.ai.signatures['sender@firm.test'] === 'Leo Test\nOther Co', JSON.stringify(own.json.settings.ai));
+  check('a waiting draft switches to it', /Best,\n\nLeo Test\nOther Co$/.test(await bodyOf(kyle.id)) && !/Howard/.test(await bodyOf(kyle.id)), await bodyOf(kyle.id));
+  const again2 = await call(repliesApi, owner, { action: 'draft', id: kyle.id });
+  check('new drafts use it', /Best,\n\nLeo Test\nOther Co$/.test(again2.json.reply.draft.body), again2.json.reply.draft.body);
+  await sign({ 'sender@firm.test': '' });
+  check('clearing it goes back to the general signature', /Howard Jackson, MAI\nAdvent Appraisals\n212-488-0004$/.test(await bodyOf(kyle.id)), await bodyOf(kyle.id));
+
   console.log('\nSending an approved answer');
   const answer = 'Hi Kyle,\n\nGreat. Does Monday at 10 work?\n\nBest,\n\nHoward';
   const sentRes = await call(repliesApi, owner, { action: 'send', id: kyle.id, subject: redo.json.reply.draft.subject, body: answer });

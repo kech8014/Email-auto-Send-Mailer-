@@ -413,10 +413,27 @@ async function applyDraft(ws, reply, result, settings, force) {
   reply.aiError = null;
   const keep = (result.shouldReply || force) && String(result.body || '').trim();
   reply.draft = keep
-    ? { subject: replySubject(reply.subject), body: require('./_ai').withSignature(result.body, settings) }
+    ? { subject: replySubject(reply.subject), body: require('./_ai').withSignature(result.body, settings, reply.mailbox) }
     : null;
   if (reply.status === 'new') reply.status = 'drafted';
   return saveReply(ws, reply);
 }
 
-module.exports = { sync, listReplies, getReply, saveReply, mailboxStatus, splitQuoted, looksAutomatic, readability, brief, originalFor, replySubject, applyDraft };
+/**
+ * After the sign-off or a signature changes, update unsent drafts that still end
+ * with the old one. A draft whose ending was edited by hand is left alone.
+ */
+async function resignDrafts(ws, before, after) {
+  const { withSignature } = require('./_ai');
+  for (const reply of await listReplies(ws)) {
+    if (reply.status === 'sent' || !reply.draft) continue;
+    const oldEnd = withSignature('', before, reply.mailbox);
+    const newEnd = withSignature('', after, reply.mailbox);
+    const body = String(reply.draft.body || '');
+    if (oldEnd === newEnd || !oldEnd || !body.endsWith('\n\n' + oldEnd)) continue;
+    reply.draft.body = [body.slice(0, -oldEnd.length).trim(), newEnd].filter(Boolean).join('\n\n');
+    await saveReply(ws, reply);
+  }
+}
+
+module.exports = { resignDrafts, sync, listReplies, getReply, saveReply, mailboxStatus, splitQuoted, looksAutomatic, readability, brief, originalFor, replySubject, applyDraft };

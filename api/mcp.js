@@ -164,9 +164,9 @@ async function callTool(name, args, ws, req) {
       reply.draft ? '\n<current_draft>\n' + reply.draft.body + '\n</current_draft>' : '',
       '',
       'Write the answer in the user\'s voice and save it with save_draft (id ' + reply.id + '). Do not add a sign-off or signature; Kech adds "' +
-        (((settings.ai || {}).signoff != null ? settings.ai.signoff : 'Best,') || '(none)') + '" and the saved signature, shown below. It is the same for every campaign: if it is not the person who signed the email we sent, tell the user before they send this draft.',
+        (((settings.ai || {}).signoff != null ? settings.ai.signoff : 'Best,') || '(none)') + '" and the signature below, saved for the mailbox ' + reply.mailbox + '. If it is not the person who signed the email we sent, tell the user before they send this draft.',
       '<saved_signature>',
-      String((settings.ai || {}).signature || '').trim() || '(none)',
+      ai.signatureFor(settings, reply.mailbox) || '(none)',
       '</saved_signature>'
     ].join('\n'));
   }

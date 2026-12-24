@@ -3536,7 +3536,17 @@
         ]),
         el('div')
       ]),
-      area('Signature', 'signature', 4, 'Your name\nCompany\nPhone', 'Added under every answer, after the sign-off.')
+      area('Signature', 'signature', 4, 'Your name\nCompany\nPhone', 'Added under every answer, after the sign-off. A mailbox with its own signature below uses that one instead.'),
+      ...state.connections.map((conn) => {
+        const email = String(conn.email).toLowerCase();
+        return el('div', { class: 'field', style: { marginTop: '14px' } }, [
+          el('label', { class: 'label', text: 'Signature for ' + conn.email }),
+          el('textarea', { class: 'textarea', rows: '4', placeholder: 'Empty: uses the signature above', oninput: (e) => {
+            a.signatures = a.signatures || {};
+            a.signatures[email] = e.target.value;
+          } }, [(a.signatures || {})[email] || ''])
+        ]);
+      })
     ]);
   }
 

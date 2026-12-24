@@ -200,12 +200,18 @@ function friendly(err) {
   return new AiError(String((err && err.message) || err), 'error');
 }
 
-/** The full answer as it will be sent: the draft, the sign-off, the signature. */
-function withSignature(body, settings) {
+/** The mailbox's own signature, or the general one when it has none. */
+function signatureFor(settings, mailbox) {
   const ai = (settings && settings.ai) || {};
-  const signoff = ai.signoff != null ? String(ai.signoff) : 'Best,';
-  const signature = String(ai.signature || '').trim();
-  return [String(body || '').trim(), signoff.trim(), signature].filter(Boolean).join('\n\n');
+  const own = (ai.signatures || {})[String(mailbox || '').toLowerCase()];
+  return String(own || ai.signature || '').trim();
 }
 
-module.exports = { draftReply, buildPrompt, normalizeResult, withSignature, apiKey, keySource, AiError, CATEGORIES, MODEL, SYSTEM, SCHEMA };
+/** The full answer as it will be sent: the draft, the sign-off, the signature. */
+function withSignature(body, settings, mailbox) {
+  const ai = (settings && settings.ai) || {};
+  const signoff = ai.signoff != null ? String(ai.signoff) : 'Best,';
+  return [String(body || '').trim(), signoff.trim(), signatureFor(settings, mailbox)].filter(Boolean).join('\n\n');
+}
+
+module.exports = { draftReply, buildPrompt, normalizeResult, withSignature, signatureFor, apiKey, keySource, AiError, CATEGORIES, MODEL, SYSTEM, SCHEMA };

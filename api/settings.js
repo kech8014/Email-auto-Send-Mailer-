@@ -6,6 +6,7 @@ const users = require('./_users');
 const secrets = require('./_crypto');
 const ai = require('./_ai');
 const connector = require('./_connector');
+const inbox = require('./_inbox');
 
 /** Settings as the browser sees them: the saved API key never leaves the server. */
 function publicSettings(settings) {
@@ -16,6 +17,7 @@ function publicSettings(settings) {
       instructions: saved.instructions || '',
       signoff: saved.signoff != null ? saved.signoff : 'Best,',
       signature: saved.signature || '',
+      signatures: saved.signatures || {},
       keySaved: Boolean(saved.key),
       keySource: ai.keySource(settings),
       keyHint: saved.keyHint || null
@@ -42,6 +44,16 @@ function nextAi(current, input) {
   if (input.instructions !== undefined) out.instructions = text(input.instructions, 2000);
   if (input.signoff !== undefined) out.signoff = text(input.signoff, 100);
   if (input.signature !== undefined) out.signature = text(input.signature, 1000);
+  if (input.signatures && typeof input.signatures === 'object') {
+    const all = Object.assign({}, out.signatures);
+    for (const [email, value] of Object.entries(input.signatures).slice(0, 50)) {
+      if (!email.includes('@')) continue;
+      const signature = text(value, 1000);
+      if (signature.trim()) all[email.toLowerCase()] = signature;
+      else delete all[email.toLowerCase()];
+    }
+    out.signatures = all;
+  }
   if (input.clearKey) { delete out.key; delete out.keyHint; }
   const key = String(input.key || '').trim();
   if (key) {
@@ -135,8 +147,14 @@ module.exports = http.protect(async (req, res, session) => {
       if (body[key] !== undefined) patch[key] = body[key];
     }
     if (body.retentionDays !== undefined) patch.retentionDays = clamp(Number(body.retentionDays), 1, 3650);
-    if (body.ai && typeof body.ai === 'object') patch.ai = nextAi((await engine.getSettings(ws)).ai, body.ai);
-    return http.json(res, 200, { settings: publicSettings(await engine.saveSettings(patch, ws)) });
+    let before = null;
+    if (body.ai && typeof body.ai === 'object') {
+      before = await engine.getSettings(ws);
+      patch.ai = nextAi(before.ai, body.ai);
+    }
+    const next = await engine.saveSettings(patch, ws);
+    if (before) await inbox.resignDrafts(ws, before, next);
+    return http.json(res, 200, { settings: publicSettings(next) });
   }
 
   if (body.action === 'suppression-list') {

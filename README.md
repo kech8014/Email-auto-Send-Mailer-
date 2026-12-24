@@ -231,7 +231,8 @@ it if you like, and press **Send answer**.
   drafts by itself when replies arrive. Each new reply goes to Claude with the
   email that person
   received, what they wrote, and what you put in **Settings → AI replies**
-  (about you and your offer, how to answer, sign-off, signature). Claude sorts
+  (about you and your offer, how to answer, sign-off, signature; each mailbox can
+  have its own signature). Claude sorts
   it (interested, question, not now, retired, not interested, unsubscribe, out
   of office…), summarises it and writes an answer in the reply's language, or
   advises not answering (out-of-office, unsubscribe). You can redo a draft with
