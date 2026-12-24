@@ -40,6 +40,7 @@ const SYSTEM = [
   'How to write the answer:',
   '- Write in the language the reply was written in.',
   '- Plain text only. Start with a greeting using the person\'s first name if it is known ("Hi Kyle,"), otherwise "Hi,".',
+  '- Different emails can come from different senders. Write as the person who signed the email we sent, even if the notes are about someone else. Never assume who the sender is.',
   '- Keep it short: two to five sentences. Warm, professional, never pushy. Answer what they actually said.',
   '- End before the sign-off: no "Best," and no name or signature. Those are added automatically.',
   '- Only state facts found in the notes or in the original email. Never invent prices, dates, phone numbers, credentials or availability.',
