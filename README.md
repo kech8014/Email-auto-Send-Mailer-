@@ -25,6 +25,7 @@ There is no open tracking, no click tracking, no invented delivery metrics.
 | --- | --- |
 | Connection | Provider auto-detection from the address, SMTP send test and IMAP connectivity test, live connection health, credentials sealed with AES-256-GCM and never returned to the browser |
 | Recipients | CSV/XLSX import, delimiter and header detection, Unicode, quoted fields, email-column detection, personalization-role detection, normalization, de-duplication, malformed-address flagging, preview table |
+| Run campaigns | One card per connected mailbox with its own draft (spreadsheet, sender name, message, attachments, pacing). Mailboxes send side by side; each runs one campaign at a time |
 | Composer | Subject and body with `{{merge_field}}` tokens from any detected column, rich text and raw HTML modes, live rendered preview, multi-attachment drag-and-drop with size validation |
 | Preflight | Blocks the start on missing/invalid addresses, missing merge values, oversized attachments, a disconnected mailbox, duplicates, or cap conflicts — with a confirmation panel before the first send |
 | Sending | **Every message waits a fresh random gap, weighted toward the short end of a 5s–2m window** (`GAP_BUCKETS` in `api/_engine.js`), hourly (200) and daily (1500) caps, exponential backoff on transient errors, permanent-failure classification, pause / resume / stop, retry-failed |
@@ -119,6 +120,9 @@ permanent-failure classification, cap enforcement, pause/resume, a simulated
 crash mid-campaign resumed with no duplicate deliveries, and the security
 boundary (sealed passwords, tampered sessions, campaign-scoped worker tokens).
 
+`node scripts/parallel.js` connects three mailboxes and runs three campaigns at the
+same time, checking that they overlap and never mix lists or senders.
+
 `node scripts/message.js` checks the monitor's **View message** screen: the
 subject and body it shows for each recipient match what the SMTP sink received.
 
@@ -204,6 +208,18 @@ How it behaves:
   `MS_CLIENT_SECRET` before it does.
 
 `node scripts/microsoft.js` runs the whole flow against a fake Microsoft.
+
+### Connecting a mailbox from a link
+
+`https://YOUR-DOMAIN/?connect=name@firm.com` opens the console with the connection
+form ready for that address. The person still signs in with Microsoft or types the
+password themselves.
+
+### Holiday decoration
+
+`public/assets/festive.js` and `festive.css` add snow, lights and a bear from
+1 December to 6 January, by the visitor's own clock. Delete both files and their
+tags in `index.html` to remove it.
 
 ### Replies and AI answers
 

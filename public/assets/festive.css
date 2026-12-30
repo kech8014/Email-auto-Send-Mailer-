@@ -1,0 +1,42 @@
+/* Holiday decoration, added by festive.js between 1 December and 6 January. */
+
+.festive-snow, .festive-lights, .festive-bells, .festive-bear, .festive-hat { pointer-events: none; }
+
+.brand .mark { position: relative; }
+.festive-hat { position: absolute; left: -5px; top: -13px; width: 29px; transform: rotate(-12deg); }
+.festive-hat svg, .festive-bells svg, .festive-bear svg { display: block; width: 100%; height: auto; }
+
+.festive-greeting { font-size: 12.5px; color: #e2b65a; white-space: nowrap; }
+
+.festive-lights { position: absolute; left: 0; right: 0; bottom: -7px; display: flex; justify-content: space-between; padding: 0 14px; }
+.festive-lights i { width: 5px; height: 8px; border-radius: 3px 3px 50% 50%; background: var(--bulb); box-shadow: 0 0 9px 1px var(--bulb); animation: festiveGlow 2.8s ease-in-out infinite; }
+.festive-lights i:nth-child(4n + 1) { --bulb: #e2555b; }
+.festive-lights i:nth-child(4n + 2) { --bulb: #e2b65a; animation-delay: -0.7s; }
+.festive-lights i:nth-child(4n + 3) { --bulb: #5cc48f; animation-delay: -1.4s; }
+.festive-lights i:nth-child(4n) { --bulb: #6fa3ee; animation-delay: -2.1s; }
+
+.main, .gate-form { position: relative; }
+.gate-form .festive-lights { top: -2px; bottom: auto; }
+.festive-bells { position: absolute; right: 26px; top: 70px; width: 84px; }
+.gate-form .festive-bells { top: 14px; }
+.festive-bell { transform-origin: 0 0; animation: festiveSwing 2.6s ease-in-out infinite; }
+.festive-bell--b { animation-delay: -1.3s; }
+
+/* Sits on the line above "Sign out"; the footer below keeps its place. */
+.festive-bear { width: 74px; margin: auto 0 -1px 14px; padding-top: 18px; }
+.festive-bear + .nav-foot { margin-top: 0; }
+
+.festive-snow { position: fixed; inset: 0; overflow: hidden; z-index: 30; }
+.festive-snow i { position: absolute; top: -10px; border-radius: 50%; background: #fff; animation: festiveFall linear infinite; }
+
+@keyframes festiveGlow { 0%, 100% { opacity: 0.95; } 50% { opacity: 0.35; } }
+@keyframes festiveSwing { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+@keyframes festiveFall { to { transform: translate(var(--drift), 104vh); } }
+
+@media (max-width: 900px) {
+  .festive-bells { width: 56px; right: 14px; }
+  .festive-lights i:nth-child(even) { display: none; }
+}
+@media (max-width: 560px) { .topbar .festive-greeting { display: none; } }
+@media (max-height: 640px) { .festive-bear { display: none; } .nav .nav-foot { margin-top: auto; } }
+@media (prefers-reduced-motion: reduce) { .festive-snow { display: none; } }

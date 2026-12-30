@@ -647,3 +647,25 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .filter-chip:hover { border-color: var(--line-strong, var(--line)); }
 .filter-chip.is-active { background: var(--surface-3); border-color: var(--lane, var(--text-2)); color: var(--text); }
 .filter-chip .count { color: var(--dim); font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------ run campaigns */
+
+.btn-plus { font-size: 20px; line-height: 1; font-weight: 300; margin-right: 2px; }
+.run-card { display: flex; flex-direction: column; }
+.run-card .run-foot { margin-top: auto; padding-top: 14px; }
+.run-card.is-selected { border-color: var(--lane, var(--line-strong)); background: var(--surface-2); }
+.run-card--add { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: center; gap: 12px; padding: 14px; width: 100%; border-style: dashed; color: var(--text-2); cursor: pointer; text-align: center; }
+.run-card--add::before { display: none; }
+.run-card--add:hover { border-color: var(--line-strong); color: var(--text); }
+.run-card--add .plus { font-size: 22px; line-height: 1; font-weight: 300; }
+.run-form { scroll-margin-top: 60px; }
+.run-form-head { margin: 34px 0 14px; display: flex; align-items: center; gap: 12px; }
+
+/* rich text editor */
+.rte-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 7px; border: 1px solid var(--line-mid); border-bottom: 0; border-radius: var(--radius-s) var(--radius-s) 0 0; background: var(--surface-2); }
+.rte-btn { height: 28px; min-width: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
+.rte-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.rte-sep { width: 1px; height: 16px; background: var(--line-mid); }
+.rte { min-height: 200px; padding: 14px; border: 1px solid var(--line-mid); border-radius: 0 0 var(--radius-s) var(--radius-s); background: var(--bg-deep); line-height: 1.6; overflow-wrap: anywhere; }
+.rte:focus { outline: none; border-color: var(--line-strong); }
+.rte a { text-decoration: underline; }

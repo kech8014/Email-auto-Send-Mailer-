@@ -211,6 +211,25 @@
 
   // ------------------------------------------------------------------ state --
 
+  function newDraft(accountId) {
+    return {
+      accountId,
+      name: '',
+      rows: [],
+      columns: [],
+      emailField: '',
+      subjectField: null,      // set when the sheet carries a subject column
+      bodyField: null,         // set when the sheet carries the message body
+      composeManually: false,  // user chose to override the mapping
+      subject: '',
+      body: '',
+      isHtml: true,
+      attachments: [],
+      pacing: null,
+      fileName: ''
+    };
+  }
+
   const state = {
     route: 'dashboard',
     connection: null,    // the first connected mailbox (kept for the top bar)
@@ -226,21 +245,11 @@
     metrics: null,
     stream: null,
     countdownTimer: null,
-    draft: {
-      name: '',
-      rows: [],
-      columns: [],
-      emailField: '',
-      subjectField: null,      // set when the sheet carries a subject column
-      bodyField: null,         // set when the sheet carries the message body
-      composeManually: false,  // user chose to override the mapping
-      subject: '',
-      body: '',
-      isHtml: true,
-      attachments: [],
-      pacing: null,
-      fileName: ''
-    }
+    draft: newDraft(null),  // the draft on screen; always one of `drafts`
+    drafts: {},             // one draft per mailbox id, so campaigns can be prepared side by side
+    runAccount: null,       // the mailbox being set up on the Run campaigns page
+    runTimer: null,
+    connectHint: ''         // address to prefill in the connection form (from /?connect=...)
   };
 
   // ------------------------------------------------------------ spreadsheet --
@@ -543,8 +552,8 @@
     state.connections = Array.isArray(list) ? list : [];
     state.connection = state.connections[0] || null;
     if (max) state.maxMailboxes = max;
-    if (state.draft && state.draft.accountId && !state.connections.some((c) => c.id === state.draft.accountId)) {
-      state.draft.accountId = null;
+    for (const id of Object.keys(state.drafts)) {
+      if (!state.connections.some((c) => c.id === id)) delete state.drafts[id];
     }
   }
 
@@ -555,9 +564,8 @@
 
   /** What the "From" line should say: the chosen mailbox, or a prompt if none is chosen yet. */
   function fromLabel() {
-    const unchosen = state.connections.length > 1 && !(state.draft && state.draft.accountId);
-    const c = unchosen ? null : selectedConnection();
-    if (!c) return '(choose a mailbox above)';
+    const c = selectedConnection();
+    if (!c) return '(no mailbox)';
     return c.fromName ? c.fromName + ' <' + c.email + '>' : c.email;
   }
 
@@ -582,7 +590,13 @@
         document.createTextNode('Campaign '),
         el('em', { text: 'control.' })
       ]),
-      el('p', { class: 'lede', text: 'Everything below reflects what the server actually did — transport results only, never inferred opens or clicks.' })
+      el('p', { class: 'lede', text: 'Everything below reflects what the server actually did — transport results only, never inferred opens or clicks.' }),
+      state.connection ? el('div', { style: { marginTop: '22px' } }, [
+        el('button', { class: 'btn btn--primary btn--lg', onclick: () => go('run') }, [
+          el('span', { class: 'btn-plus', 'aria-hidden': 'true', text: '+' }),
+          el('span', { text: 'Run a campaign' })
+        ])
+      ]) : null
     ]));
 
     if (!state.connection) {
@@ -594,6 +608,15 @@
       ]));
       return;
     }
+
+    // Every mailbox and what it is doing; repainted below once the list is fresh.
+    const mailboxes = el('div', { class: 'lane-grid', style: { marginBottom: '14px' } });
+    const paintMailboxes = () => {
+      mailboxes.innerHTML = '';
+      runCards((id) => startCampaignOn(id)).forEach((card) => mailboxes.appendChild(card));
+    };
+    paintMailboxes();
+    root.appendChild(mailboxes);
 
     const skeleton = el('div', { class: 'grid grid--4' }, [1, 2, 3, 4].map(() => el('div', { class: 'stat' }, [el('div', { class: 'skeleton', style: { height: '14px', width: '50%' } }), el('div', { class: 'skeleton', style: { height: '32px', marginTop: '16px', width: '70%' } })])));
     root.appendChild(skeleton);
@@ -670,16 +693,17 @@
     // Recent campaigns
     const campaigns = (await api('campaign', { action: 'list' })).campaigns;
     state.campaigns = campaigns;
+    paintMailboxes();
 
     const recent = campaigns.slice(0, 5);
     root.appendChild(el('div', { style: { marginTop: '26px' } }, [
       el('div', { class: 'between', style: { marginBottom: '14px' } }, [
         el('h2', { class: 'h-md', text: 'Recent campaigns' }),
-        el('button', { class: 'btn btn--sm', text: 'New campaign', onclick: () => go('compose') })
+        el('button', { class: 'btn btn--sm', text: 'New campaign', onclick: () => go('run') })
       ]),
       recent.length ? campaignTable(recent) : el('div', { class: 'table-wrap' }, [
         emptyState('No campaigns yet', 'Upload a recipient list, write the message once, and Kech handles the rest.',
-          el('button', { class: 'btn btn--primary', text: 'Build a campaign', onclick: () => go('compose') }))
+          el('button', { class: 'btn btn--primary', text: 'Build a campaign', onclick: () => go('run') }))
       ])
     ]));
   }
@@ -941,11 +965,12 @@
     root.appendChild(el('div', { class: 'hero' }, [
       el('p', { class: 'eyebrow', text: 'Configuration' }),
       el('h1', { class: 'h-lg', style: { margin: '10px 0' }, text: many > 1 ? 'Sending mailboxes' : many ? 'Sending mailbox' : 'Connect a mailbox' }),
-      el('p', { class: 'lede', text: 'Kech sends through your own mail server. The password is encrypted with AES-256-GCM before it is stored and is only decrypted inside the sending worker.' + (many ? ' Connect a second mailbox to run two campaigns at the same time — each campaign sends from one mailbox, and a mailbox only ever runs one campaign at a time.' : '') })
+      el('p', { class: 'lede', text: 'Kech sends through your own mail server. The password is encrypted with AES-256-GCM before it is stored and is only decrypted inside the sending worker.' + (many ? ' Connect more mailboxes to run several campaigns at the same time — each campaign sends from one mailbox, and a mailbox only ever runs one campaign at a time.' : '') })
     ]));
 
     if (!many) {
-      root.appendChild(connectionForm('main'));
+      root.appendChild(connectionForm('main', state.connectHint));
+      state.connectHint = '';
       return;
     }
 
@@ -973,12 +998,20 @@
             el('p', { class: 'hint', style: { marginTop: '6px' }, text: 'Run campaigns on different mailboxes at the same time without sharing a sending limit. You can connect up to ' + state.maxMailboxes + '.' })
           ])
         ]),
-        el('details', { style: { marginTop: '14px' } }, [
+        el('details', { id: 'add-mailbox', open: Boolean(state.connectHint), style: { marginTop: '14px' } }, [
           el('summary', { class: 'btn btn--sm', style: { cursor: 'pointer', display: 'inline-flex' }, text: 'Connect another mailbox' }),
-          el('div', { style: { marginTop: '16px' } }, [connectionForm('new')])
+          el('div', { style: { marginTop: '16px' } }, [connectionForm('new', state.connectHint)])
         ])
       ]));
+      if (state.connectHint) setTimeout(() => { const box = $('#add-mailbox'); if (box) box.scrollIntoView({ block: 'center' }); }, 60);
     }
+    state.connectHint = '';
+  }
+
+  /** Open the Connection page with the "add a mailbox" form ready, optionally prefilled. */
+  function connectMailbox(email) {
+    state.connectHint = email || ' ';
+    go('connection');
   }
 
   /**
@@ -986,7 +1019,7 @@
    * Editable on its own: it is not a credential, so changing it should not mean
    * re-entering a password and re-testing the servers.
    */
-  function senderNameField(conn) {
+  function senderNameField(conn, onSaved) {
     const input = el('input', {
       class: 'input',
       value: conn.fromName || '',
@@ -1014,6 +1047,7 @@
         updateChrome();
         toast('Sender name updated', 'ok');
         paint();
+        if (onSaved) onSaved();
       } catch (err) {
         toast(err.message, 'err');
       } finally {
@@ -1137,7 +1171,7 @@
     ]);
   }
 
-  function connectionForm(accountId) {
+  function connectionForm(accountId, prefillEmail) {
     let discovered = null;
     let manual = false;
 
@@ -1235,6 +1269,7 @@
     }, 550);
 
     emailInput.addEventListener('input', runDiscovery);
+    if (prefillEmail && prefillEmail.trim()) { emailInput.value = prefillEmail.trim(); runDiscovery(); }
 
     function payload() {
       const body = {
@@ -1382,48 +1417,175 @@
   }
 
   // ==========================================================================
-  //  VIEW - COMPOSE
+  //  VIEW - RUN CAMPAIGNS
   // ==========================================================================
 
-  function viewCompose(root) {
+  /** The draft for one mailbox. Each mailbox keeps its own, so none overwrites another. */
+  function draftFor(accountId) {
+    if (!state.drafts[accountId]) state.drafts[accountId] = newDraft(accountId);
+    return state.drafts[accountId];
+  }
+
+  /** Open the Run campaigns page with this mailbox selected. */
+  function startCampaignOn(accountId) {
+    state.runAccount = accountId;
+    go('run');
+  }
+
+  /** What a mailbox is doing now: the campaign holding it, or null when it is free. */
+  function campaignOn(accountId, status) {
+    const group = groupByMailbox(state.campaigns).find((g) => g.connected && g.id === accountId);
+    return (group && group.campaigns.find((c) => c.status === status)) || null;
+  }
+
+  /** One card per connected mailbox, plus a "connect another" card while there is room. */
+  function runCards(onSelect, selectedId) {
+    const cards = state.connections.map((conn) => {
+      const live = campaignOn(conn.id, 'running');
+      const held = live ? null : campaignOn(conn.id, 'scheduled');
+      const draft = state.drafts[conn.id];
+      const [cls, label] = mailboxHealth(conn);
+      const selected = conn.id === selectedId;
+
+      let now;
+      if (live) {
+        const settled = live.stats.sent + live.stats.failed + live.stats.skipped;
+        const pct = live.stats.total ? (settled / live.stats.total) * 100 : 0;
+        now = [
+          el('span', { class: 'pill pill--ok pill--live' }, [el('span', { class: 'dot' }), el('span', { text: 'Sending now' })]),
+          el('div', { class: 'truncate', style: { marginTop: '10px', fontSize: '13.5px' }, text: live.name }),
+          el('div', { class: 'progress progress--tall', style: { marginTop: '10px' } }, [el('div', { class: 'bar', style: { width: pct + '%' } })]),
+          el('div', { class: 'hint', style: { marginTop: '8px' }, text: fmtNum(live.stats.sent) + ' of ' + fmtNum(live.stats.total) + ' sent' })
+        ];
+      } else if (held) {
+        now = [
+          el('span', { class: 'pill pill--warn pill--live' }, [el('span', { class: 'dot' }), el('span', { text: 'Scheduled' })]),
+          el('div', { class: 'truncate', style: { marginTop: '10px', fontSize: '13.5px' }, text: held.name }),
+          el('div', { class: 'hint', style: { marginTop: '6px' }, text: 'Starts ' + fmtET(held.scheduledStartAt) })
+        ];
+      } else {
+        now = [
+          el('span', { class: 'pill' }, [el('span', { class: 'dot' }), el('span', { text: 'Free' })]),
+          el('div', { class: 'hint', style: { marginTop: '10px' }, text: draft && draft.rows.length
+            ? 'Draft: ' + draft.fileName + ' · ' + fmtNum(draft.rows.length) + ' rows'
+            : 'No campaign running on this mailbox.' })
+        ];
+      }
+
+      const busy = live || held;
+      return el('div', { class: 'lane run-card' + (live ? ' lane--busy' : '') + (selected ? ' is-selected' : ''), style: { '--lane': mailboxColor(conn.id) } }, [
+        el('div', { class: 'between', style: { alignItems: 'flex-start' } }, [
+          el('div', { style: { minWidth: 0 } }, [
+            el('div', { class: 'lane__email', text: conn.email }),
+            el('div', { class: 'hint truncate', style: { marginTop: '3px' }, text: conn.fromName ? 'Sender name: ' + conn.fromName : 'No sender name set' })
+          ]),
+          el('span', { class: 'pill ' + cls, style: { flex: 'none' } }, [el('span', { class: 'dot' }), el('span', { text: label })])
+        ]),
+        el('div', { class: 'lane__now' }, now),
+        el('div', { class: 'row row--wrap run-foot', style: { gap: '8px' } }, [
+          busy ? el('button', { class: 'btn btn--sm', text: live ? 'Watch' : 'Open', onclick: () => openCampaign(busy.id) }) : null,
+          conn.health && conn.health.state === 'invalid_credentials'
+            ? el('button', { class: 'btn btn--sm', text: 'Fix connection', onclick: () => go('connection') }) : null,
+          el('button', {
+            class: 'btn btn--sm' + (busy || selected ? '' : ' btn--primary'),
+            disabled: selected,
+            text: selected ? 'Selected' : busy ? 'Prepare the next one' : draft && draft.rows.length ? 'Continue draft' : '+ Run campaign',
+            onclick: () => onSelect(conn.id)
+          })
+        ])
+      ]);
+    });
+
+    if (state.connections.length < state.maxMailboxes) {
+      cards.push(el('button', { class: 'lane run-card run-card--add', type: 'button', onclick: () => connectMailbox() }, [
+        el('span', { class: 'plus', 'aria-hidden': 'true', text: '+' }),
+        el('span', { text: 'Connect another email' }),
+        el('span', { class: 'hint', text: state.connections.length + ' of ' + state.maxMailboxes + ' connected' })
+      ]));
+    }
+    return cards;
+  }
+
+  function viewRun(root) {
     if (!state.connection) {
       root.appendChild(emptyState('Connect a mailbox first', 'A campaign needs somewhere to send from.',
         el('button', { class: 'btn btn--primary', text: 'Set up connection', onclick: () => go('connection') })));
       return;
     }
 
-    const draft = state.draft;
-
     root.appendChild(el('div', { class: 'hero' }, [
-      el('p', { class: 'eyebrow', text: 'New campaign' }),
-      el('h1', { class: 'h-lg', style: { margin: '10px 0' }, text: 'Compose' }),
-      el('p', { class: 'lede', text: 'Upload the list, write the message once, and Kech personalises every copy from the spreadsheet columns.' })
+      el('p', { class: 'eyebrow', text: 'Campaigns' }),
+      el('h1', { class: 'h-lg', style: { margin: '10px 0' }, text: 'Run campaigns' }),
+      el('p', { class: 'lede', text: 'Each email runs its own campaign, and they can all send at the same time. Pick an email, add its spreadsheet, message and attachments, and start it. Then pick the next one.' })
     ]));
 
-    // With more than one mailbox connected, say which one this campaign sends
-    // from. A mailbox that is already sending will be refused at start, so
-    // two campaigns never share one mailbox's sending limit.
-    if (state.connections.length > 1) {
-      const picker = el('select', {
-        class: 'select',
-        onchange: (e) => { draft.accountId = e.target.value || null; renderMessage(); renderLaunch(); }
-      }, [
-        el('option', { value: '', selected: !draft.accountId, text: 'Choose a mailbox…' }),
-        ...state.connections.map((c) => el('option', {
-          value: c.id,
-          selected: draft.accountId === c.id,
-          text: (c.fromName ? c.fromName + ' <' + c.email + '>' : c.email)
-        }))
-      ]);
-      root.appendChild(el('div', { class: 'card card--pad-lg', style: { marginBottom: '14px' } }, [
-        el('div', { class: 'field' }, [
-          el('label', { class: 'label', text: 'Send this campaign from' }),
-          picker,
-          el('p', { class: 'hint', style: { marginTop: '8px' }, text: 'Pick a different mailbox for each campaign to run two at the same time. A mailbox can only run one campaign at once.' })
-        ])
-      ]));
+    // Land on the mailbox asked for, or else the first one that is free.
+    const ids = state.connections.map((c) => c.id);
+    if (!ids.includes(state.runAccount)) {
+      state.runAccount = ids.find((id) => !campaignOn(id, 'running') && !campaignOn(id, 'scheduled')) || ids[0];
     }
 
+    const cards = el('div', { class: 'lane-grid' });
+    const form = el('div', { class: 'run-form' });
+    root.appendChild(cards);
+    root.appendChild(form);
+
+    const paintCards = () => {
+      cards.innerHTML = '';
+      runCards(select, state.runAccount).forEach((card) => cards.appendChild(card));
+    };
+
+    function select(id) {
+      state.runAccount = id;
+      paintCards();
+      paintForm();
+      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function paintForm() {
+      const id = state.runAccount;
+      const conn = state.connections.find((c) => c.id === id);
+      const draft = state.draft = draftFor(id);
+      const busy = campaignOn(id, 'running') || campaignOn(id, 'scheduled');
+      form.innerHTML = '';
+
+      form.appendChild(el('div', { class: 'run-form-head' }, [
+        el('span', { class: 'mbx-dot', style: { '--lane': mailboxColor(id) } }),
+        el('h2', { class: 'h-md truncate', text: 'New campaign from ' + conn.email })
+      ]));
+      if (busy) {
+        form.appendChild(el('div', { class: 'callout callout--warn', style: { marginBottom: '14px' } }, [
+          el('div', { style: { fontSize: '13px' }, text: 'This email is busy with “' + busy.name + '”.' }),
+          el('div', { class: 'hint', style: { marginTop: '4px' }, text: 'An email runs one campaign at a time. You can prepare the next one here, but it can only start after that one finishes or is stopped. To send now, pick a different email.' })
+        ]));
+      }
+
+      let sections = null;
+      form.appendChild(el('div', { class: 'card card--pad-lg', style: { marginBottom: '14px' } }, [
+        senderNameField(conn, () => { paintCards(); if (sections) sections.refreshMessage(); })
+      ]));
+      const holder = el('div');
+      form.appendChild(holder);
+      sections = campaignForm(holder, draft, paintCards);
+    }
+
+    paintCards();
+    paintForm();
+
+    // Keep the progress bars moving while something is sending. Only the cards
+    // are repainted, so nothing being typed below is disturbed.
+    state.runTimer = setInterval(async () => {
+      if (document.hidden || !state.campaigns.some((c) => c.status === 'running' || c.status === 'scheduled')) return;
+      try {
+        const list = (await api('campaign', { action: 'list' })).campaigns;
+        state.campaigns = list;
+        if (state.route === 'run') paintCards();
+      } catch (_) { /* the next round tries again */ }
+    }, 15000);
+  }
+
+  /** Spreadsheet, message, attachments, pacing and launch for one mailbox's draft. */
+  function campaignForm(root, draft, onChange) {
     const recipientsSection = el('div', { class: 'card card--pad-lg' });
     const messageSection = el('div', { class: 'card card--pad-lg', style: { marginTop: '14px' } });
     const attachSection = el('div', { class: 'card card--pad-lg', style: { marginTop: '14px' } });
@@ -1441,6 +1603,7 @@
     renderAttachments();
     renderPacing();
     renderLaunch();
+    return { refreshMessage: renderMessage };
 
     // ---- 1. recipients ----
     function renderRecipients() {
@@ -1611,16 +1774,6 @@
         else frame.appendChild(el('pre', { style: { whiteSpace: 'pre-wrap', margin: '0', fontFamily: 'inherit' }, text: rendered || 'This row has an empty body.' }));
         previewBox.appendChild(frame);
       };
-
-      // The sender name is the first thing a recipient reads; make it fixable
-      // here rather than only behind the connection form.
-      // With several mailboxes it edits the one this campaign will send from, and
-      // waits until one has been chosen so it never edits the wrong one.
-      const sendingMailbox = state.connections.length > 1 && !draft.accountId ? null : selectedConnection();
-      messageSection.appendChild(el('div', { class: 'card card--flat', style: { marginBottom: '18px' } }, [
-        sendingMailbox ? senderNameField(sendingMailbox)
-          : el('p', { class: 'hint', text: 'Choose which mailbox to send from (at the top of this page) to set the sender name.' })
-      ]));
 
       messageSection.appendChild(el('div', { class: 'between', style: { marginBottom: '10px' } }, [
         el('span', { class: 'label', text: 'Live preview' }),
@@ -1972,11 +2125,9 @@
     // ---- 5. launch ----
     function renderLaunch() {
       launchSection.innerHTML = '';
+      onChange();
 
       const problems = [];
-      // With more than one mailbox the person must choose one on purpose. A silent
-      // default is how a campaign ends up sent from someone else's mailbox.
-      if (state.connections.length > 1 && !draft.accountId) problems.push('Choose which mailbox to send from');
       if (!draft.rows.length) problems.push('Upload a recipient list');
       if (!draft.emailField) problems.push('Choose the email column');
       if (!draft.subject.trim()) problems.push('Write a subject line');
@@ -1991,6 +2142,7 @@
           el('div', { style: { minWidth: '260px' } }, [
             el('p', { class: 'eyebrow', text: 'Ready to run' }),
             el('h2', { class: 'h-lg', style: { margin: '8px 0 6px' }, text: draft.name || 'Untitled campaign' }),
+            el('p', { class: 'hint', text: 'Sends from ' + fromLabel() }),
             el('p', { class: 'hint', text: ready
               ? fmtNum(draft.rows.length) + ' rows · ' + draft.attachments.length + ' attachment(s) · about ' + fmtDuration(eta) + ' to complete'
               : problems.join(' · ') })
@@ -2017,10 +2169,10 @@
           isHtml: draft.isHtml,
           attachments: draft.attachments,
           pacing: draft.pacing,
-          accountId: (selectedConnection() || {}).id || 'main'
+          accountId: draft.accountId
         });
         dismiss();
-        showPreflight(data.campaign, data.preflight);
+        showPreflight(data.campaign, data.preflight, draft.accountId);
       } catch (err) {
         dismiss();
         toast(err.message, 'err');
@@ -2135,7 +2287,7 @@
   //  PREFLIGHT + LAUNCH
   // ==========================================================================
 
-  function showPreflight(campaign, preflight) {
+  function showPreflight(campaign, preflight, accountId) {
     const body = el('div', {}, [
       el('div', { class: 'grid grid--2', style: { marginBottom: '18px' } }, [
         miniStat('Valid recipients', fmtNum(campaign.stats.total)),
@@ -2171,9 +2323,16 @@
           try {
             await api('campaign', { action: 'control', id: campaign.id, command: 'start' });
             close();
-            toast('Campaign started — it now runs on the server', 'ok');
-            state.draft = { name: '', rows: [], columns: [], emailField: '', subject: '', body: '', isHtml: true, attachments: [], pacing: null, fileName: '' };
-            openCampaign(campaign.id);
+            delete state.drafts[accountId];
+            if (state.connections.length < 2) {
+              toast('Campaign started — it now runs on the server', 'ok');
+              return openCampaign(campaign.id);
+            }
+            // Stay here so the next mailbox can be set up while this one sends.
+            toast('Started on ' + campaign.sender.email + '. You can set up the next mailbox now.', 'ok', 7000);
+            state.runAccount = null;
+            try { state.campaigns = (await api('campaign', { action: 'list' })).campaigns; } catch (_) {}
+            go('run');
           } catch (err) {
             toast(err.message, 'err');
             e.target.disabled = false;
@@ -2209,7 +2368,7 @@
 
     if (!state.activeCampaignId) {
       root.appendChild(emptyState('Nothing to monitor', 'Start a campaign and this becomes a live view of every send.',
-        el('button', { class: 'btn btn--primary', text: 'Build a campaign', onclick: () => go('compose') })));
+        el('button', { class: 'btn btn--primary', text: 'Build a campaign', onclick: () => go('run') })));
       return;
     }
 
@@ -2604,6 +2763,7 @@
   function unsubscribe() {
     if (state.stream) { try { state.stream.close(); } catch (_) {} state.stream = null; }
     clearInterval(state.countdownTimer);
+    clearInterval(state.runTimer);
   }
 
   // ==========================================================================
@@ -2725,7 +2885,7 @@
       el('div', { class: 'row row--wrap', style: { marginTop: '14px', gap: '8px' } }, [
         el('button', { class: 'btn btn--sm', text: 'Show only this mailbox', onclick: () => onFocus(g.key) }),
         g.connected ? el('button', {
-          class: 'btn btn--sm', text: 'New campaign from here', onclick: () => { state.draft.accountId = g.id; go('compose'); }
+          class: 'btn btn--sm', text: 'New campaign from here', onclick: () => startCampaignOn(g.id)
         }) : el('button', { class: 'btn btn--sm', text: 'Go to Connection', onclick: () => go('connection') })
       ])
     ]);
@@ -2764,7 +2924,7 @@
 
       if (!campaigns.length) {
         wrap.appendChild(emptyState('No campaigns yet', 'Your first campaign will appear here with a full per-recipient record.',
-          el('button', { class: 'btn btn--primary', text: 'Build a campaign', onclick: () => go('compose') })));
+          el('button', { class: 'btn btn--primary', text: 'Build a campaign', onclick: () => go('run') })));
         return;
       }
 
@@ -2865,8 +3025,8 @@
             ]),
             !g.connected && g.problem ? el('div', { class: 'callout callout--err', style: { marginBottom: '12px' } }, [el('div', { class: 'hint', style: { color: 'var(--err)' }, text: g.problem })]) : null,
             list.length ? campaignTable(list)
-              : el('div', { class: 'table-wrap' }, [emptyState('No campaigns on this mailbox yet', g.connected ? 'It is free: start one from the Compose page and pick this mailbox.' : 'Nothing to show.',
-                g.connected ? el('button', { class: 'btn btn--primary', text: 'New campaign from here', onclick: () => { state.draft.accountId = g.id; go('compose'); } }) : null)])
+              : el('div', { class: 'table-wrap' }, [emptyState('No campaigns on this mailbox yet', g.connected ? 'It is free: start one from the Run campaigns page.' : 'Nothing to show.',
+                g.connected ? el('button', { class: 'btn btn--primary', text: 'New campaign from here', onclick: () => startCampaignOn(g.id) }) : null)])
           ]));
         }
         if (!sections.children.length) sections.appendChild(emptyState('No matches', 'Try a different filter, mailbox or search term.'));
@@ -3682,7 +3842,7 @@
 
   const ROUTES = {
     dashboard: { title: 'Dashboard', render: viewDashboard },
-    compose: { title: 'Compose', render: viewCompose },
+    run: { title: 'Run campaigns', render: viewRun },
     monitor: { title: 'Monitor', render: viewMonitor },
     campaigns: { title: 'Campaigns', render: viewCampaigns },
     replies: { title: 'Replies', render: viewReplies },
@@ -3691,6 +3851,7 @@
   };
 
   function go(route) {
+    if (route === 'compose') route = 'run';   // the page's old address
     if (!ROUTES[route]) route = 'dashboard';
     state.route = route;
     if (location.hash !== '#' + route) history.replaceState(null, '', '#' + route);
@@ -3794,6 +3955,17 @@
       return go('connection');
     }
 
+    // /?connect=someone@firm.com opens the connection form with that address filled in.
+    const wanted = (back.get('connect') || '').trim().toLowerCase();
+    if (wanted) {
+      history.replaceState(null, '', location.pathname + '#connection');
+      if (state.connections.some((c) => c.email === wanted)) {
+        toast(wanted + ' is already connected', 'ok', 6000);
+        return go('run');
+      }
+      return connectMailbox(wanted);
+    }
+
     // A campaign runs on the server, not in this tab. Whoever opens the console
     // next - after a reload, on a phone, on a colleague's machine - should land
     // on it rather than have to go looking.
@@ -3840,6 +4012,9 @@
     state.settings = null;
     state.campaign = null;
     state.activeCampaignId = null;
+    state.drafts = {};
+    state.draft = newDraft(null);
+    state.runAccount = null;
     showGate('Signed out.');
   });
 
