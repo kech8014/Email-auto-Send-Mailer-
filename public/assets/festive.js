@@ -1,7 +1,8 @@
 /* =============================================================================
    Holiday decoration: a little snow, a string of lights, bells, a Santa hat on
    the logo and a bear in the menu. It shows itself from 1 December to 6 January
-   and does nothing the rest of the year. Purely visual: it never takes a click.
+   and does nothing the rest of the year. Only the bear and the bells react to the
+   mouse; everything else lets clicks through to the page.
    To drop it, delete this file, festive.css and their two tags in index.html.
    ========================================================================== */
 (function () {
@@ -21,9 +22,10 @@
 
   const BEAR = '<svg viewBox="0 0 100 104">'
     + '<ellipse cx="50" cy="88" rx="29" ry="22" fill="#96683f"/><ellipse cx="50" cy="92" rx="17" ry="15" fill="#d9b48a"/>'
+    + '<g class="festive-paw"><ellipse cx="76" cy="88" rx="6.5" ry="14" fill="#a97849"/><circle cx="76" cy="97" r="3.4" fill="#d9b48a"/></g>'
     + '<circle cx="24" cy="36" r="10" fill="#96683f"/><circle cx="76" cy="36" r="10" fill="#96683f"/><circle cx="24" cy="37" r="5" fill="#d9b48a"/><circle cx="76" cy="37" r="5" fill="#d9b48a"/>'
     + '<circle cx="50" cy="48" r="28" fill="#a97849"/><ellipse cx="50" cy="58" rx="13" ry="10" fill="#e6c9a3"/>'
-    + '<circle cx="39" cy="46" r="3" fill="#1b1411"/><circle cx="61" cy="46" r="3" fill="#1b1411"/><ellipse cx="50" cy="54" rx="4" ry="3" fill="#1b1411"/><path d="M45 60q5 4 10 0" stroke="#1b1411" stroke-width="1.8" fill="none" stroke-linecap="round"/>'
+    + '<g class="festive-eyes"><circle cx="39" cy="46" r="3" fill="#1b1411"/><circle cx="61" cy="46" r="3" fill="#1b1411"/></g><ellipse cx="50" cy="54" rx="4" ry="3" fill="#1b1411"/><path d="M45 60q5 4 10 0" stroke="#1b1411" stroke-width="1.8" fill="none" stroke-linecap="round"/>'
     + '<path d="M25 72q25 12 50 0l1 7q-26 12-52 0z" fill="#d8434a"/><path d="M62 77l9 2-2 18-8-1z" fill="#c2383f"/>'
     + '<path d="M27 29C31 9 47 0 61 3c10 2 16 10 18 20l-6 1c-2-6-5-9-9-10 5 5 8 10 9 15z" fill="#d8434a"/><rect x="22" y="25" width="56" height="9" rx="4.5" fill="#f4f4f5"/><circle cx="79" cy="25" r="5.5" fill="#f4f4f5"/></svg>';
 
@@ -48,12 +50,45 @@
   const bulbs = Array.from({ length: 22 }, () => '<i></i>').join('');
   add(document.querySelector('.topbar'), 'festive-lights', bulbs);
   add(document.querySelector('.gate-form'), 'festive-lights', bulbs);
-  add(document.querySelector('.main'), 'festive-bells', BELLS);
-  add(document.querySelector('.gate-form'), 'festive-bells', BELLS);
+  const bells = [
+    add(document.querySelector('.main'), 'festive-bells', BELLS),
+    add(document.querySelector('.gate-form'), 'festive-bells', BELLS)
+  ];
 
   const foot = document.querySelector('.nav-foot');
   const bear = add(document.querySelector('.nav'), 'festive-bear', BEAR);
   if (foot && bear) foot.before(bear);
+
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  /** A few small symbols flying out of `node`. Kept on the body so nothing clips them. */
+  function burst(node, symbols, colors) {
+    const box = node.getBoundingClientRect();
+    for (let i = 0; i < 9; i += 1) {
+      const bit = add(document.body, 'festive-bit');
+      bit.textContent = symbols[i % symbols.length];
+      bit.style.cssText = 'left:' + (box.left + box.width / 2) + 'px;top:' + (box.top + box.height / 2) + 'px;color:' + colors[i % colors.length];
+      const angle = (i / 9) * Math.PI * 2 + Math.random() * 0.5;
+      const reach = 45 + Math.random() * 35;
+      bit.animate([
+        { transform: 'translate(-50%, -50%) scale(0.4)', opacity: 1 },
+        { transform: 'translate(calc(-50% + ' + Math.cos(angle) * reach + 'px), calc(-50% + ' + (Math.sin(angle) * reach - 18) + 'px)) scale(1)', opacity: 0 }
+      ], { duration: 900 + Math.random() * 400, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' }).onfinish = () => bit.remove();
+    }
+  }
+
+  /** Clicking plays the big animation once; clicks while it plays are ignored. */
+  function playful(node, duration, symbols, colors) {
+    if (!node) return;
+    node.addEventListener('click', () => {
+      if (calm.matches || node.classList.contains('is-playing')) return;
+      node.classList.add('is-playing');
+      burst(node, symbols, colors);
+      setTimeout(() => node.classList.remove('is-playing'), duration);
+    });
+  }
+  bells.forEach((node) => playful(node, 1600, ['♪', '✦', '♫'], ['#e2b65a', '#f6dfa4', '#ec6a70']));
+  playful(bear, 1200, ['♥', '❄', '✦'], ['#ec6a70', '#dfe9f7', '#e2b65a']);
 
   const snow = add(document.body, 'festive-snow');
   for (let i = 0; i < 26; i += 1) {
