@@ -235,9 +235,13 @@ async function controlAction(body, session) {
   }
 }
 
-/** Aggregate only what we can actually observe from our own send results. */
-async function analyticsAction(session) {
-  const campaigns = await engine.listCampaigns(wsOfSession(session));
+/**
+ * Aggregate only what we can actually observe from our own send results.
+ * With an accountId, only campaigns that send from that mailbox are counted.
+ */
+async function analyticsAction(body, session) {
+  const campaigns = (await engine.listCampaigns(wsOfSession(session)))
+    .filter((c) => !body.accountId || (c.mailbox.connected && c.mailbox.id === body.accountId));
   const now = Date.now();
   const days = 14;
   const buckets = new Array(days).fill(0).map((_, i) => ({
@@ -384,7 +388,7 @@ module.exports = http.protect(async (req, res, session) => {
       break;
 
     case 'analytics':
-      result = await analyticsAction(session);
+      result = await analyticsAction(body, session);
       break;
 
     case 'delete': {

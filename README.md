@@ -25,6 +25,7 @@ There is no open tracking, no click tracking, no invented delivery metrics.
 | --- | --- |
 | Connection | Provider auto-detection from the address, SMTP send test and IMAP connectivity test, live connection health, credentials sealed with AES-256-GCM and never returned to the browser |
 | Recipients | CSV/XLSX import, delimiter and header detection, Unicode, quoted fields, email-column detection, personalization-role detection, normalization, de-duplication, malformed-address flagging, preview table |
+| Dashboard | Totals for all emails; click an email's card to see only that email's campaigns, volume and connection |
 | Run campaigns | One card per connected mailbox with its own draft (spreadsheet, sender name, message, attachments, pacing). Mailboxes send side by side; each runs one campaign at a time |
 | Composer | Subject and body with `{{merge_field}}` tokens from any detected column, rich text and raw HTML modes, live rendered preview, multi-attachment drag-and-drop with size validation |
 | Preflight | Blocks the start on missing/invalid addresses, missing merge values, oversized attachments, a disconnected mailbox, duplicates, or cap conflicts — with a confirmation panel before the first send |
@@ -214,12 +215,6 @@ How it behaves:
 `https://YOUR-DOMAIN/?connect=name@firm.com` opens the console with the connection
 form ready for that address. The person still signs in with Microsoft or types the
 password themselves.
-
-### Holiday decoration
-
-`public/assets/festive.js` and `festive.css` add snow, lights and a bear from
-1 December to 6 January, by the visitor's own clock. Delete both files and their
-tags in `index.html` to remove it.
 
 ### Replies and AI answers
 

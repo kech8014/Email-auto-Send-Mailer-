@@ -249,6 +249,7 @@
     drafts: {},             // one draft per mailbox id, so campaigns can be prepared side by side
     runAccount: null,       // the mailbox being set up on the Run campaigns page
     runTimer: null,
+    dashAccount: null,      // the email opened on the dashboard; null shows all of them
     connectHint: ''         // address to prefill in the connection form (from /?connect=...)
   };
 
@@ -614,17 +615,52 @@
       return;
     }
 
-    // Every mailbox and what it is doing; repainted below once the list is fresh.
-    const mailboxes = el('div', { class: 'lane-grid', style: { marginBottom: '14px' } });
+    // Every mailbox and what it is doing. Clicking one opens its own dashboard below.
+    if (!state.connections.some((c) => c.id === state.dashAccount)) state.dashAccount = null;
+    const mailboxes = el('div', { class: 'lane-grid' });
+    const panel = el('div', { class: 'run-form' });
+    root.appendChild(mailboxes);
+    root.appendChild(panel);
+
     const paintMailboxes = () => {
       mailboxes.innerHTML = '';
-      runCards((id) => startCampaignOn(id)).forEach((card) => mailboxes.appendChild(card));
+      runCards({ selectedId: state.dashAccount, onOpen: open, onRun: startCampaignOn }).forEach((card) => mailboxes.appendChild(card));
     };
-    paintMailboxes();
-    root.appendChild(mailboxes);
+
+    let opened = 0;
+    function open(id) {
+      state.dashAccount = id;
+      if (id) state.runAccount = id;
+      updateChrome();
+      paintMailboxes();
+      // A newer click wins over one still loading.
+      const ticket = opened += 1;
+      const done = dashboardPanel(panel, state.connections.find((c) => c.id === id) || null, () => ticket === opened, paintMailboxes, () => open(null));
+      if (ticket > 1) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return done;
+    }
+    await open(state.dashAccount);
+  }
+
+  /** Open one email's dashboard from anywhere in the console. */
+  function openMailbox(accountId) {
+    state.dashAccount = accountId;
+    state.runAccount = accountId;
+    go('dashboard');
+  }
+
+  /** The figures below the cards: for one email, or for all of them when `conn` is null. */
+  async function dashboardPanel(panel, conn, isCurrent, onFresh, onClose) {
+    panel.innerHTML = '';
+    panel.appendChild(el('div', { class: 'run-form-head' }, [
+      conn ? el('span', { class: 'mbx-dot', style: { '--lane': mailboxColor(conn.id) } }) : null,
+      el('h2', { class: 'h-md truncate', style: { flex: '1', minWidth: '0' }, text: conn ? conn.email : 'All emails' }),
+      conn ? el('button', { class: 'btn btn--sm', text: 'Show all emails', onclick: onClose }) : null,
+      conn ? el('button', { class: 'btn btn--sm btn--primary', text: '+ Run campaign', onclick: () => startCampaignOn(conn.id) }) : null
+    ]));
 
     const skeleton = el('div', { class: 'grid grid--4' }, [1, 2, 3, 4].map(() => el('div', { class: 'stat' }, [el('div', { class: 'skeleton', style: { height: '14px', width: '50%' } }), el('div', { class: 'skeleton', style: { height: '32px', marginTop: '16px', width: '70%' } })])));
-    root.appendChild(skeleton);
+    panel.appendChild(skeleton);
 
     // Needed for the pacing readout below; harmless if it fails.
     if (!state.settings) {
@@ -632,28 +668,46 @@
     }
 
     let analytics;
+    let campaigns;
     try {
-      analytics = (await api('campaign', { action: 'analytics' }));
+      analytics = (await api('campaign', { action: 'analytics', accountId: conn ? conn.id : null }));
+      campaigns = (await api('campaign', { action: 'list' })).campaigns;
     } catch (err) {
+      if (!isCurrent()) return;
       skeleton.replaceWith(el('div', { class: 'card' }, [el('p', { class: 'hint hint--err', text: err.message })]));
       return;
     }
+    if (!isCurrent()) return;
     state.analytics = analytics;
+    state.campaigns = campaigns;
+    onFresh();
+    if (conn) campaigns = campaigns.filter((c) => c.mailbox && c.mailbox.connected && c.mailbox.id === conn.id);
 
+    const identity = conn || state.connection;
     const totals = analytics.totals;
     const successRate = analytics.successRate == null ? '--' : analytics.successRate.toFixed(1);
 
     skeleton.replaceWith(el('div', { class: 'grid grid--4' }, [
+      conn ? statCard('Campaigns', fmtNum(totals.campaigns), null, [el('span', { text: totals.active ? 'One is sending now' : 'None sending now' })]) : null,
       statCard('Delivered', fmtNum(totals.sent), null, [el('span', { text: 'Accepted by the receiving server' })]),
       statCard('Success rate', successRate, '%', [el('span', { text: fmtNum(totals.failed) + ' permanent failures' })]),
-      statCard('Recipients', fmtNum(totals.recipients), null, [el('span', { text: 'Across ' + fmtNum(totals.campaigns) + ' campaigns' })]),
-      statCard('Average gap', analytics.avgIntervalMs ? fmtDuration(analytics.avgIntervalMs, true) : '--', null, [el('span', { text: 'Between consecutive sends' })])
+      statCard('Recipients', fmtNum(totals.recipients), null, [el('span', { text: 'Across ' + fmtNum(totals.campaigns) + (totals.campaigns === 1 ? ' campaign' : ' campaigns') })]),
+      conn ? null : statCard('Average gap', analytics.avgIntervalMs ? fmtDuration(analytics.avgIntervalMs, true) : '--', null, [el('span', { text: 'Between consecutive sends' })])
     ]));
+
+    // Nothing has ever run on this email: say so and offer the one useful step.
+    if (conn && !campaigns.length) {
+      panel.appendChild(el('div', { class: 'table-wrap', style: { marginTop: '14px' } }, [
+        emptyState('0 campaigns', 'Nothing has been sent from ' + conn.email + ' yet. Add a spreadsheet and a message to run the first one.',
+          el('button', { class: 'btn btn--primary', text: '+ Run campaign', onclick: () => startCampaignOn(conn.id) }))
+      ]));
+      return;
+    }
 
     // Send volume, last 14 days
     const max = Math.max(1, ...analytics.series.map((d) => d.sent));
     const today = new Date().toISOString().slice(0, 10);
-    root.appendChild(el('div', { class: 'grid grid--sidebar', style: { marginTop: '14px' } }, [
+    panel.appendChild(el('div', { class: 'grid grid--sidebar', style: { marginTop: '14px' } }, [
       el('div', { class: 'card' }, [
         el('div', { class: 'between', style: { marginBottom: '20px' } }, [
           el('div', {}, [
@@ -676,18 +730,18 @@
 
       el('div', { class: 'card' }, [
         el('span', { class: 'label', text: 'Sending identity' }),
-        el('div', { class: 'h-md', style: { margin: '10px 0 2px' }, text: state.connection.email }),
-        el('p', { class: 'hint', text: state.connection.provider ? state.connection.provider.label : state.connection.smtp.host }),
+        el('div', { class: 'h-md', style: { margin: '10px 0 2px' }, text: identity.email }),
+        el('p', { class: 'hint', text: identity.provider ? identity.provider.label : identity.smtp.host }),
         el('hr', { class: 'divider' }),
-        infoRow('Domain', state.connection.domain),
-        state.connection.kind === 'microsoft-graph'
+        infoRow('Domain', identity.domain),
+        identity.kind === 'microsoft-graph'
           ? infoRow('Sends via', 'Microsoft 365 · signed in with Microsoft')
-          : infoRow('SMTP', state.connection.smtp.host + ':' + state.connection.smtp.port + (state.connection.smtp.secure ? ' · TLS' : ' · STARTTLS')),
-        state.connection.kind === 'microsoft-graph'
+          : infoRow('SMTP', identity.smtp.host + ':' + identity.smtp.port + (identity.smtp.secure ? ' · TLS' : ' · STARTTLS')),
+        identity.kind === 'microsoft-graph'
           ? infoRow('Sent copies', 'Filed by Microsoft in Sent Items')
-          : infoRow('IMAP', state.connection.imap ? state.connection.imap.host + ':' + state.connection.imap.port : 'Not configured'),
-        infoRow('Daily limit', state.connection.dailyLimit ? fmtNum(state.connection.dailyLimit) + ' messages' : 'Not published by provider'),
-        infoRow('Last verified', fmtDateTime(state.connection.verifiedAt)),
+          : infoRow('IMAP', identity.imap ? identity.imap.host + ':' + identity.imap.port : 'Not configured'),
+        infoRow('Daily limit', identity.dailyLimit ? fmtNum(identity.dailyLimit) + ' messages' : 'Not published by provider'),
+        infoRow('Last verified', fmtDateTime(identity.verifiedAt)),
         infoRow('Sending gap', pacingLabel()),
         el('div', { style: { marginTop: '16px' } }, [
           el('button', { class: 'btn btn--block', text: 'Manage connection', onclick: () => go('connection') })
@@ -695,18 +749,14 @@
       ])
     ]));
 
-    // Recent campaigns
-    const campaigns = (await api('campaign', { action: 'list' })).campaigns;
-    state.campaigns = campaigns;
-    paintMailboxes();
-
-    const recent = campaigns.slice(0, 5);
-    root.appendChild(el('div', { style: { marginTop: '26px' } }, [
+    // All of one email's campaigns, or the latest few across every email
+    const shown = conn ? campaigns : campaigns.slice(0, 5);
+    panel.appendChild(el('div', { style: { marginTop: '26px' } }, [
       el('div', { class: 'between', style: { marginBottom: '14px' } }, [
-        el('h2', { class: 'h-md', text: 'Recent campaigns' }),
-        el('button', { class: 'btn btn--sm', text: 'New campaign', onclick: () => go('run') })
+        el('h2', { class: 'h-md', text: conn ? 'Campaigns from this email' : 'Recent campaigns' }),
+        conn ? null : el('button', { class: 'btn btn--sm', text: 'New campaign', onclick: () => go('run') })
       ]),
-      recent.length ? campaignTable(recent) : el('div', { class: 'table-wrap' }, [
+      shown.length ? campaignTable(shown) : el('div', { class: 'table-wrap' }, [
         emptyState('No campaigns yet', 'Upload a recipient list, write the message once, and Kech handles the rest.',
           el('button', { class: 'btn btn--primary', text: 'Build a campaign', onclick: () => go('run') }))
       ])
@@ -1443,8 +1493,18 @@
     return (group && group.campaigns.find((c) => c.status === status)) || null;
   }
 
+  /** An address that wraps after the @ rather than in the middle of a word. */
+  function addressParts(email) {
+    const at = email.indexOf('@') + 1;
+    return [email.slice(0, at), el('wbr'), email.slice(at)];
+  }
+
   /** One card per connected mailbox, plus a "connect another" card while there is room. */
-  function runCards(onSelect, selectedId) {
+  /**
+   * `onOpen` runs when a card itself is clicked, `onRun` from its run button. On the
+   * Run campaigns page (`form`) the open card's form is already showing below.
+   */
+  function runCards({ selectedId, onOpen, onRun, form }) {
     const cards = state.connections.map((conn) => {
       const live = campaignOn(conn.id, 'running');
       const held = live ? null : campaignOn(conn.id, 'scheduled');
@@ -1478,10 +1538,13 @@
       }
 
       const busy = live || held;
-      return el('div', { class: 'lane run-card' + (live ? ' lane--busy' : '') + (selected ? ' is-selected' : ''), style: { '--lane': mailboxColor(conn.id) } }, [
+      return el('div', {
+        class: 'lane run-card' + (live ? ' lane--busy' : '') + (selected ? ' is-selected' : ''), style: { '--lane': mailboxColor(conn.id) },
+        onclick: (e) => { if (!e.target.closest('.run-foot')) onOpen(conn.id); }
+      }, [
         el('div', { class: 'between', style: { alignItems: 'flex-start' } }, [
           el('div', { style: { minWidth: 0 } }, [
-            el('div', { class: 'lane__email', text: conn.email }),
+            el('button', { class: 'lane__email run-card__open', type: 'button', 'aria-expanded': String(selected) }, addressParts(conn.email)),
             el('div', { class: 'hint truncate', style: { marginTop: '3px' }, text: conn.fromName ? 'Sender name: ' + conn.fromName : 'No sender name set' })
           ]),
           el('span', { class: 'pill ' + cls, style: { flex: 'none' } }, [el('span', { class: 'dot' }), el('span', { text: label })])
@@ -1492,10 +1555,10 @@
           conn.health && conn.health.state === 'invalid_credentials'
             ? el('button', { class: 'btn btn--sm', text: 'Fix connection', onclick: () => go('connection') }) : null,
           el('button', {
-            class: 'btn btn--sm' + (busy || selected ? '' : ' btn--primary'),
-            disabled: selected,
-            text: selected ? 'Selected' : busy ? 'Prepare the next one' : draft && draft.rows.length ? 'Continue draft' : '+ Run campaign',
-            onclick: () => onSelect(conn.id)
+            class: 'btn btn--sm' + (busy || (form && selected) ? '' : ' btn--primary'),
+            disabled: form && selected,
+            text: form && selected ? 'Selected' : busy ? 'Prepare the next one' : draft && draft.rows.length ? 'Continue draft' : '+ Run campaign',
+            onclick: () => onRun(conn.id)
           })
         ])
       ]);
@@ -1538,7 +1601,7 @@
 
     const paintCards = () => {
       cards.innerHTML = '';
-      runCards(select, state.runAccount).forEach((card) => cards.appendChild(card));
+      runCards({ selectedId: state.runAccount, onOpen: select, onRun: select, form: true }).forEach((card) => cards.appendChild(card));
     };
 
     function select(id) {
@@ -3890,7 +3953,7 @@
     $('#conn-pill').setAttribute('aria-expanded', 'false');
   }
 
-  /** Every connected email; picking one opens its page on Run campaigns. */
+  /** Every connected email; picking one opens its dashboard. */
   function openMailboxMenu() {
     const menu = $('#mbx-menu');
     const current = currentConnection();
@@ -3905,7 +3968,7 @@
       menu.appendChild(el('button', {
         class: 'mbx-option' + (isCurrent ? ' is-current' : ''), type: 'button',
         'aria-current': isCurrent ? 'true' : null,
-        onclick: pick(() => startCampaignOn(conn.id))
+        onclick: pick(() => openMailbox(conn.id))
       }, [
         el('span', { class: 'mbx-dot', style: { '--lane': mailboxColor(conn.id) } }),
         el('span', { class: 'who' }, [
@@ -4065,6 +4128,7 @@
     state.drafts = {};
     state.draft = newDraft(null);
     state.runAccount = null;
+    state.dashAccount = null;
     showGate('Signed out.');
   });
 

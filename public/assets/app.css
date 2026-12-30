@@ -652,7 +652,12 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 
 .btn-plus { font-size: 20px; line-height: 1; font-weight: 300; margin-right: 2px; }
 .run-card { display: flex; flex-direction: column; }
-.run-card .run-foot { margin-top: auto; padding-top: 14px; }
+.run-card:not(.run-card--add) { cursor: pointer; }
+.run-card:not(.run-card--add):hover { border-color: color-mix(in srgb, var(--lane, #888) 60%, transparent); }
+.run-card.is-selected:hover { border-color: var(--lane); }
+.run-card__open { display: block; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; font-size: 16px; word-break: normal; overflow-wrap: anywhere; }
+.run-card__open:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 3px; border-radius: 4px; }
+.run-card .run-foot { cursor: default; margin-top: auto; padding-top: 14px; }
 .run-card.is-selected { border-color: var(--lane, var(--line-strong)); background: var(--surface-2); }
 .run-card--add { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: center; gap: 12px; padding: 14px; width: 100%; border-style: dashed; color: var(--text-2); cursor: pointer; text-align: center; }
 .run-card--add::before { display: none; }

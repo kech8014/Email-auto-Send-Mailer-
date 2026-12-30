@@ -77,6 +77,11 @@ async function main() {
     sinks[i].received.length === 3 && sinks[i].received.every((m) => String(m.to).endsWith(email) && m.raw.includes('Sender ' + (i + 1)) && m.raw.includes('<' + email + '>')),
     JSON.stringify(sinks[i].received.map((m) => m.to))));
 
+  const all = (await call(campaignApi, { action: 'analytics' })).json.totals;
+  const one = (await call(campaignApi, { action: 'analytics', accountId: boxes[1].id })).json.totals;
+  check('the dashboard counts every email together', all.campaigns === 3 && all.sent === 9, JSON.stringify(all));
+  check('and one email on its own', one.campaigns === 1 && one.sent === 3, JSON.stringify(one));
+
   console.log('\n' + passed + ' checks passed');
   process.exit(process.exitCode || 0);
 }
