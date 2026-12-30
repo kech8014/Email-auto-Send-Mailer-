@@ -81,7 +81,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: 400; letter-spacing: -0.02em; }
 }
 .display em { font-style: normal; color: var(--dim); }
 
-.h-lg { font-size: clamp(24px, 2.6vw, 34px); letter-spacing: -0.035em; font-weight: 300; }
+.h-lg { font-size: clamp(24px, 2.6vw, 34px); letter-spacing: -0.035em; font-weight: 300; overflow-wrap: anywhere; }
 .h-md { font-size: 19px; letter-spacing: -0.02em; }
 .h-sm { font-size: 15px; letter-spacing: -0.01em; }
 
@@ -669,3 +669,24 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .rte { min-height: 200px; padding: 14px; border: 1px solid var(--line-mid); border-radius: 0 0 var(--radius-s) var(--radius-s); background: var(--bg-deep); line-height: 1.6; overflow-wrap: anywhere; }
 .rte:focus { outline: none; border-color: var(--line-strong); }
 .rte a { text-decoration: underline; }
+
+/* mailbox menu in the top bar */
+.mbx-switch { position: relative; min-width: 0; }
+#conn-pill { cursor: pointer; max-width: 100%; }
+#conn-pill .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#conn-pill .caret { flex: none; transition: transform 160ms var(--ease); }
+#conn-pill[aria-expanded='true'] .caret { transform: rotate(180deg); }
+#conn-pill:hover { border-color: var(--line-strong); }
+#conn-pill:focus-visible, .mbx-option:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 2px; }
+.mbx-menu { position: absolute; right: 0; top: calc(100% + 10px); z-index: 60; width: 380px; max-height: 70vh; overflow-y: auto; padding: 8px; border: 1px solid var(--line-mid); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-lift); }
+.mbx-menu > .label { margin: 6px 10px 8px; }
+.mbx-option { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; }
+.mbx-option:hover { background: rgba(255, 255, 255, 0.05); }
+.mbx-option.is-current { background: rgba(255, 255, 255, 0.07); }
+.mbx-option .who { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13.5px; }
+.mbx-option .pill { flex: none; }
+.mbx-menu__foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 10px 6px 4px; border-top: 1px solid var(--line); }
+@media (max-width: 900px) {
+  .mbx-switch { position: static; }
+  .mbx-menu { left: 16px; right: 16px; top: 58px; width: auto; }
+}

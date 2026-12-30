@@ -569,6 +569,11 @@
     return c.fromName ? c.fromName + ' <' + c.email + '>' : c.email;
   }
 
+  /** The mailbox the top bar speaks for: the one last picked, or the first. */
+  function currentConnection() {
+    return state.connections.find((c) => c.id === state.runAccount) || state.connection;
+  }
+
   function connectionPill(conn) {
     if (!conn) return { cls: 'pill--err', text: 'No mailbox' };
     const health = conn.health ? conn.health.state : 'unknown';
@@ -1399,8 +1404,8 @@
   async function recheckConnection(accountId) {
     const dismiss = toast('Re-testing connection…', 'info', 30000);
     try {
-      // From the top bar there is no specific mailbox: test the first one.
-      const id = typeof accountId === 'string' ? accountId : (state.connection && state.connection.id) || 'main';
+      // From the top bar, test the mailbox shown there.
+      const id = typeof accountId === 'string' ? accountId : (currentConnection() || {}).id || 'main';
       const data = await api('connection', { action: 'recheck', accountId: id });
       const slot = state.connections.findIndex((c) => c.id === data.connection.id);
       if (slot >= 0) state.connections[slot] = data.connection;
@@ -1523,6 +1528,7 @@
     const ids = state.connections.map((c) => c.id);
     if (!ids.includes(state.runAccount)) {
       state.runAccount = ids.find((id) => !campaignOn(id, 'running') && !campaignOn(id, 'scheduled')) || ids[0];
+      updateChrome();
     }
 
     const cards = el('div', { class: 'lane-grid' });
@@ -1537,6 +1543,7 @@
 
     function select(id) {
       state.runAccount = id;
+      updateChrome();
       paintCards();
       paintForm();
       form.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3876,9 +3883,52 @@
     });
   }
 
+  // ---- mailbox menu in the top bar --------------------------------------------
+
+  function closeMailboxMenu() {
+    $('#mbx-menu').hidden = true;
+    $('#conn-pill').setAttribute('aria-expanded', 'false');
+  }
+
+  /** Every connected email; picking one opens its page on Run campaigns. */
+  function openMailboxMenu() {
+    const menu = $('#mbx-menu');
+    const current = currentConnection();
+    const pick = (action) => () => { closeMailboxMenu(); action(); };
+    menu.innerHTML = '';
+    menu.appendChild(el('p', { class: 'label', text: 'Connected emails' }));
+    for (const conn of state.connections) {
+      const busy = campaignOn(conn.id, 'running') || campaignOn(conn.id, 'scheduled');
+      const [cls, label] = mailboxHealth(conn);
+      const healthy = cls === 'pill--ok';
+      const isCurrent = Boolean(current) && conn.id === current.id;
+      menu.appendChild(el('button', {
+        class: 'mbx-option' + (isCurrent ? ' is-current' : ''), type: 'button',
+        'aria-current': isCurrent ? 'true' : null,
+        onclick: pick(() => startCampaignOn(conn.id))
+      }, [
+        el('span', { class: 'mbx-dot', style: { '--lane': mailboxColor(conn.id) } }),
+        el('span', { class: 'who' }, [
+          el('span', { class: 'truncate', title: conn.email, text: conn.email }),
+          el('span', { class: 'hint truncate', text: busy
+            ? (busy.status === 'running' ? 'Sending “' : 'Scheduled “') + busy.name + '”'
+            : healthy ? 'Free to run a campaign' : 'Needs attention' })
+        ]),
+        el('span', { class: 'pill ' + cls }, [el('span', { class: 'dot' }), el('span', { text: label })])
+      ]));
+    }
+    menu.appendChild(el('div', { class: 'mbx-menu__foot' }, [
+      state.connections.length < state.maxMailboxes
+        ? el('button', { class: 'btn btn--sm', type: 'button', text: '+ Connect another', onclick: pick(() => connectMailbox()) }) : null,
+      el('button', { class: 'btn btn--sm btn--ghost', type: 'button', text: 'Manage connections', onclick: pick(() => go('connection')) })
+    ]));
+    menu.hidden = false;
+    $('#conn-pill').setAttribute('aria-expanded', 'true');
+  }
+
   function updateChrome() {
     const pill = $('#conn-pill');
-    const info = connectionPill(state.connection);
+    const info = connectionPill(currentConnection());
     pill.hidden = false;
     pill.className = 'pill ' + info.cls;
     $('.txt', pill).textContent = info.text;
@@ -4019,6 +4069,18 @@
   });
 
   $('#btn-recheck').addEventListener('click', recheckConnection);
+
+  $('#conn-pill').addEventListener('click', () => {
+    if (!state.connections.length) return go('connection');
+    if ($('#mbx-menu').hidden) openMailboxMenu();
+    else closeMailboxMenu();
+  });
+  document.addEventListener('click', (e) => { if (!$('#mbx-switch').contains(e.target)) closeMailboxMenu(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || $('#mbx-menu').hidden) return;
+    closeMailboxMenu();
+    $('#conn-pill').focus();
+  });
 
   $('#nav-toggle').addEventListener('click', () => {
     const nav = $('#nav');

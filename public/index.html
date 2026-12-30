@@ -134,7 +134,10 @@
       </button>
       <span class="label" id="topbar-title">Dashboard</span>
       <span class="spacer"></span>
-      <span class="pill" id="conn-pill" hidden><span class="dot"></span><span class="txt">Not connected</span></span>
+      <div class="mbx-switch" id="mbx-switch">
+        <button class="pill" id="conn-pill" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="mbx-menu" hidden><span class="dot"></span><span class="txt">Not connected</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="mbx-menu" id="mbx-menu" hidden></div>
+      </div>
       <button class="btn btn--sm" id="btn-recheck" hidden>Re-test</button>
     </header>
 
