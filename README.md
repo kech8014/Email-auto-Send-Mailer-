@@ -216,12 +216,6 @@ How it behaves:
 form ready for that address. The person still signs in with Microsoft or types the
 password themselves.
 
-### Holiday decoration
-
-`public/assets/festive.js` and `festive.css` add snow, lights and a bear from
-1 December to 6 January, by the visitor's own clock. Delete both files and their
-tags in `index.html` to remove it.
-
 ### Replies and AI answers
 
 The **Replies** page lists people who answered a campaign, with a draft answer
